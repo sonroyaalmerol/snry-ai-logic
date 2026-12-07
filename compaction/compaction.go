@@ -1,0 +1,174 @@
+package compaction
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/sonroyaalmerol/snry-ai-logic/availability"
+	"github.com/sonroyaalmerol/snry-ai-logic/ports"
+	"github.com/sonroyaalmerol/snry-ai-logic/quota"
+	"github.com/sonroyaalmerol/snry-ai-logic/workflow"
+)
+
+const (
+	MaxModifiedPaths = 60
+	MaxTokens        = 6144
+)
+
+type Event struct {
+	Reason             string   `json:"reason"`
+	CustomInstructions string   `json:"customInstructions"`
+	PreviousSummary    string   `json:"previousSummary"`
+	Transcript         string   `json:"transcript"`
+	ModifiedPaths      []string `json:"modifiedPaths"`
+}
+
+type Result struct {
+	Cancel  bool            `json:"cancel"`
+	Summary string          `json:"summary,omitempty"`
+	ModelID string          `json:"modelId,omitempty"`
+	Usage   json.RawMessage `json:"usage,omitempty"`
+}
+
+type cancelError struct {
+	reason string
+}
+
+func (e *cancelError) Error() string {
+	return e.reason
+}
+
+func cancelled(reason string) error {
+	return &cancelError{reason: reason}
+}
+
+func inStageSession(host ports.Host) bool {
+	return len(host.Session().CustomEntries(workflow.MarkerType)) > 0
+}
+
+func BeforeCompact(ctx context.Context, host ports.Host, doer quota.Doer, endpoints quota.Endpoints, ev Event) Result {
+	if ev.Reason != ReasonManual && inStageSession(host) {
+		return Result{Cancel: true}
+	}
+	if ctx.Err() != nil {
+		return cancelResult(ctx, host, ReasonAborted)
+	}
+	result, err := summarize(ctx, host, doer, endpoints, ev)
+	if err != nil {
+		reason := ReasonFailed
+		var c *cancelError
+		if errors.As(err, &c) {
+			reason = c.reason
+		}
+		return cancelResult(ctx, host, reason)
+	}
+	return result
+}
+
+func cancelResult(ctx context.Context, host ports.Host, reason string) Result {
+	if ctx.Err() == nil {
+		host.UI().Notify(ports.LevelWarning, CancelledText(reason))
+	}
+	return Result{Cancel: true}
+}
+
+func summarize(ctx context.Context, host ports.Host, doer quota.Doer, endpoints quota.Endpoints, ev Event) (Result, error) {
+	current := host.Models().Current()
+	candidates := candidates(host.Models(), doer, endpoints, current)
+	selected, err := availability.ResolveModel(ctx, host, availability.RoleCompaction, Original, candidates, false)
+	if err != nil {
+		return Result{}, err
+	}
+	if selected == "" {
+		return Result{}, cancelled(ReasonNoEligible)
+	}
+	id := strings.TrimPrefix(selected, Provider+"/")
+	if current != nil && strings.ToLower(current.ID) == id {
+		return Result{}, cancelled(ReasonAlsoPrimary)
+	}
+	model, ok := host.Models().Find(Provider, id)
+	if !ok {
+		return Result{}, cancelled(ReasonNotRegistered)
+	}
+
+	response, err := host.Models().Complete(ctx, request(host, model, ev))
+	if err != nil {
+		if ctx.Err() == nil && availability.AvailabilityFailure(err.Error()) {
+			if _, chooseErr := availability.ChooseReplacement(ctx, host, availability.RoleCompaction, Original, selected, candidates, availability.FailureLabel(err.Error()), true); chooseErr != nil {
+				return Result{}, chooseErr
+			}
+		}
+		return Result{}, err
+	}
+	if ctx.Err() != nil {
+		return Result{}, cancelled(ReasonAborted)
+	}
+	if response.StopReason != StopReasonStop {
+		if availability.AvailabilityFailure(response.ErrorMessage) {
+			if _, chooseErr := availability.ChooseReplacement(ctx, host, availability.RoleCompaction, Original, selected, candidates, availability.FailureLabel(response.ErrorMessage), true); chooseErr != nil {
+				return Result{}, chooseErr
+			}
+		}
+		return Result{}, cancelled(NotCompletedText(response.StopReason))
+	}
+	summary := strings.TrimSpace(textContent(response.Content))
+	if summary == "" {
+		return Result{}, cancelled(ReasonEmptySummary)
+	}
+	return Result{Summary: summary + modifiedPaths(ev.ModifiedPaths), ModelID: id, Usage: response.Usage}, nil
+}
+
+func candidates(models ports.Models, doer quota.Doer, endpoints quota.Endpoints, current *ports.Current) []availability.Candidate {
+	candidates := availability.ModelCandidates(models, doer, endpoints, []string{Original, Alternate})
+	if current == nil {
+		return candidates
+	}
+	primary := Provider + "/" + strings.ToLower(current.ID)
+	for i := range candidates {
+		if candidates[i].Key == primary {
+			candidates[i].Availability = func(context.Context) (quota.Availability, error) {
+				return quota.Availability{Status: quota.StatusUnavailable, Detail: DetailPrimarySelected}, nil
+			}
+		}
+	}
+	return candidates
+}
+
+func request(host ports.Host, model ports.ModelRef, ev Event) ports.CompleteRequest {
+	return ports.CompleteRequest{
+		Model:          model,
+		SystemPrompt:   SystemPrompt,
+		Messages:       []ports.Message{{Role: RoleUser, Content: UserContent(ev.CustomInstructions, ev.PreviousSummary, ev.Transcript), Timestamp: host.Env().Now().UnixMilli()}},
+		MaxTokens:      MaxTokens,
+		Reasoning:      Reasoning,
+		CacheRetention: CacheRetention,
+		SessionID:      host.Env().NewID(),
+	}
+}
+
+func textContent(blocks []ports.ContentBlock) string {
+	var texts []string
+	for _, block := range blocks {
+		if block.Type == BlockTypeText {
+			texts = append(texts, block.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+func modifiedPaths(paths []string) string {
+	modified := slices.Compact(slices.Sorted(slices.Values(paths)))
+	if len(modified) == 0 {
+		return ""
+	}
+	shown := modified
+	suffix := ""
+	if len(modified) > MaxModifiedPaths {
+		shown = modified[:MaxModifiedPaths]
+		suffix = MorePathsText(len(modified) - MaxModifiedPaths)
+	}
+	return ModifiedPathsText(strings.Join(shown, ", ")) + suffix
+}
