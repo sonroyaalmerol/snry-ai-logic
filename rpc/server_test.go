@@ -523,7 +523,7 @@ func TestServerBeforeCompact(t *testing.T) {
 		Ctx:   "compact-1",
 		Event: compaction.Event{Reason: "manual", CustomInstructions: "focus", PreviousSummary: "earlier", Transcript: "transcript", ModifiedPaths: []string{"b.go", "a.go"}},
 	})
-	if raw != `{"cancel":false,"summary":"SUMMARY\n\nModified paths tracked by Pi: a.go, b.go","modelId":"glm-5.3-flash","usage":{"totalTokens":5}}` {
+	if raw != `{"cancel":false,"summary":"SUMMARY\n\nModified paths tracked by Pi: a.go, b.go","modelId":"glm-5.3-flash","provider":"zai","usage":{"totalTokens":5}}` {
 		t.Fatalf("before_compact = %s", raw)
 	}
 	complete := h.last("models.complete")

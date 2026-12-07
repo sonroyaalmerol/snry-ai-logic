@@ -27,10 +27,11 @@ type Event struct {
 }
 
 type Result struct {
-	Cancel  bool            `json:"cancel"`
-	Summary string          `json:"summary,omitempty"`
-	ModelID string          `json:"modelId,omitempty"`
-	Usage   json.RawMessage `json:"usage,omitempty"`
+	Cancel   bool            `json:"cancel"`
+	Summary  string          `json:"summary,omitempty"`
+	ModelID  string          `json:"modelId,omitempty"`
+	Provider string          `json:"provider,omitempty"`
+	Usage    json.RawMessage `json:"usage,omitempty"`
 }
 
 type cancelError struct {
@@ -118,7 +119,7 @@ func summarize(ctx context.Context, host ports.Host, doer quota.Doer, endpoints 
 	if summary == "" {
 		return Result{}, cancelled(ReasonEmptySummary)
 	}
-	return Result{Summary: summary + modifiedPaths(ev.ModifiedPaths), ModelID: id, Usage: response.Usage}, nil
+	return Result{Summary: summary + modifiedPaths(ev.ModifiedPaths), ModelID: id, Provider: Provider, Usage: response.Usage}, nil
 }
 
 func candidates(models ports.Models, doer quota.Doer, endpoints quota.Endpoints, current *ports.Current) []availability.Candidate {

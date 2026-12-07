@@ -134,8 +134,12 @@ func New(host ports.Host, runner worker.Runner, doer quota.Doer, cfg Config) *En
 	}
 }
 
-func (e *Engine) Describe() Description {
+func Describe() Description {
 	return Description{Tools: toolSpecs(), Commands: commandSpecs()}
+}
+
+func (e *Engine) Describe() Description {
+	return Describe()
 }
 
 func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate Update) (ToolResult, error) {

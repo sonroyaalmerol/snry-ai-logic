@@ -144,7 +144,7 @@ func expectCancelled(t *testing.T, res compaction.Result, reason string) {
 	if !res.Cancel {
 		t.Fatalf("result = %+v, want cancel (%s)", res, reason)
 	}
-	if res.Summary != "" || res.ModelID != "" || res.Usage != nil {
+	if res.Summary != "" || res.ModelID != "" || res.Provider != "" || res.Usage != nil {
 		t.Fatalf("cancelled result must be empty, got %+v", res)
 	}
 }
@@ -278,8 +278,8 @@ func TestBeforeCompactRequestAndSummary(t *testing.T) {
 	if res.Summary != wantSummary {
 		t.Fatalf("summary = %q, want %q", res.Summary, wantSummary)
 	}
-	if res.ModelID != dedicatedID {
-		t.Fatalf("modelId = %q, want %q", res.ModelID, dedicatedID)
+	if res.ModelID != dedicatedID || res.Provider != compaction.Provider {
+		t.Fatalf("model = %s/%s, want %s/%s", res.Provider, res.ModelID, compaction.Provider, dedicatedID)
 	}
 	if string(res.Usage) != `{"inputTokens":12,"outputTokens":34}` {
 		t.Fatalf("usage = %s, want the response usage passed through", res.Usage)
@@ -587,7 +587,7 @@ func TestBeforeCompactUsesSavedReplacement(t *testing.T) {
 	e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "Via GLM-5.4"}}}
 
 	res := e.run(context.Background(), manual())
-	if res.Cancel || res.Summary != "Via GLM-5.4" || res.ModelID != alternateID {
+	if res.Cancel || res.Summary != "Via GLM-5.4" || res.ModelID != alternateID || res.Provider != compaction.Provider {
 		t.Fatalf("result = %+v, want a GLM-5.4 summary", res)
 	}
 	if got := e.sent[0].Model; got != (ports.ModelRef{Provider: "zai", ID: alternateID}) {

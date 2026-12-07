@@ -10,9 +10,10 @@ import (
 var version = rpc.Version
 
 const (
-	cmdServe   = "serve"
-	cmdScout   = "scout"
-	cmdVersion = "version"
+	cmdServe    = "serve"
+	cmdScout    = "scout"
+	cmdVersion  = "version"
+	cmdDescribe = "describe"
 
 	scoutFiles  = "files"
 	scoutSearch = "search"
@@ -29,6 +30,7 @@ Commands:
   scout search <params>  %s
   scout read <params>    %s
   version                Print the version reported by init.
+  describe               Print the tool and command descriptions as JSON, without an agent directory.
 
 Scout params is one JSON object with the tool arguments, evaluated in the current directory:
   files   {"query": "<path fragment>"}

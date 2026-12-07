@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/rpc"
 	"github.com/sonroyaalmerol/snry-ai-logic/worker"
 )
@@ -43,8 +44,22 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stdout, version)
 		return exitOK
+	case cmdDescribe:
+		if len(rest) > 0 {
+			return usage(stderr, fmt.Errorf(ErrUnexpectedArgsFmt, cmdDescribe))
+		}
+		return describe(stdout, stderr)
 	}
 	return usage(stderr, fmt.Errorf(ErrUnknownCommandFmt, command))
+}
+
+func describe(stdout, stderr io.Writer) int {
+	encoder := json.NewEncoder(stdout)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(engine.Describe()); err != nil {
+		return fail(stderr, err)
+	}
+	return exitOK
 }
 
 func serve(stdin io.Reader, stdout, stderr io.Writer) int {

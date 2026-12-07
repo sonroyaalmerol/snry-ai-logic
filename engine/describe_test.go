@@ -194,6 +194,21 @@ func TestDescribeSchemasMatchTypeBoxShape(t *testing.T) {
 	}
 }
 
+func TestDescribeWithoutEngine(t *testing.T) {
+	raw, err := json.Marshal(engine.Describe())
+	must(t, err)
+	withEngine, err := json.Marshal(engine.New(newEnv(t).fake, nil, nil, engine.Config{}).Describe())
+	must(t, err)
+	if string(raw) != string(withEngine) {
+		t.Fatalf("Describe() = %s, want the engine description %s", raw, withEngine)
+	}
+	var desc engine.Description
+	must(t, json.Unmarshal(raw, &desc))
+	if len(desc.Tools) != 5 || len(desc.Commands) != 8 {
+		t.Fatalf("Describe() listed %d tools and %d commands", len(desc.Tools), len(desc.Commands))
+	}
+}
+
 func TestDescribeCommands(t *testing.T) {
 	desc := engine.New(newEnv(t).fake, nil, nil, engine.Config{}).Describe()
 	want := []struct {

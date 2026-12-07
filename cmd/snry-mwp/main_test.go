@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +59,7 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"bogus"}, "snry-mwp: unknown command \"bogus\"\n\n"},
 		{[]string{cmdServe, "x"}, "snry-mwp: serve takes no arguments\n\n"},
 		{[]string{cmdVersion, "x"}, "snry-mwp: version takes no arguments\n\n"},
+		{[]string{cmdDescribe, "x"}, "snry-mwp: describe takes no arguments\n\n"},
 		{[]string{cmdScout}, scoutArgs},
 		{[]string{cmdScout, scoutFiles}, scoutArgs},
 		{[]string{cmdScout, scoutFiles, `{"query":"x"}`, "y"}, scoutArgs},
@@ -76,6 +78,28 @@ func TestUsageErrors(t *testing.T) {
 		if got.Code != exitUsage || got.Stdout != "" || !strings.HasPrefix(got.Stderr, c.want) || !strings.HasSuffix(got.Stderr, usageText) {
 			t.Errorf("snry-mwp %v = %+v, want exit %d, no stdout and stderr starting with %q and ending with the usage", c.args, got, exitUsage, c.want)
 		}
+	}
+}
+
+func TestDescribe(t *testing.T) {
+	got := runBin(t, build(t), "", cmdDescribe)
+	if got.Code != exitOK || got.Stderr != "" {
+		t.Fatalf("snry-mwp describe = %+v, want exit %d and no stderr", got, exitOK)
+	}
+	var desc engine.Description
+	if err := json.Unmarshal([]byte(got.Stdout), &desc); err != nil {
+		t.Fatalf("describe printed %q: %v", got.Stdout, err)
+	}
+	want := engine.Describe()
+	if !reflect.DeepEqual(desc, want) || !strings.HasSuffix(got.Stdout, "}\n") {
+		t.Fatalf("describe = %s, want %+v and one trailing newline", got.Stdout, want)
+	}
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	must(t, encoder.Encode(want))
+	if got.Stdout != buf.String() {
+		t.Fatalf("describe = %q, want %q", got.Stdout, buf.String())
 	}
 }
 
