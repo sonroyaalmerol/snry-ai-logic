@@ -224,6 +224,15 @@ func (e *env) marker() ports.Marker {
 	return marker
 }
 
+func (e *env) lastMarkerEntry() string {
+	e.t.Helper()
+	entries := e.fake.CustomEntries(workflow.MarkerType)
+	if len(entries) == 0 {
+		e.t.Fatalf("no %s entry in session", workflow.MarkerType)
+	}
+	return string(entries[len(entries)-1])
+}
+
 func (e *env) beginStage() {
 	e.t.Helper()
 	if last := e.lastMessage(); last.Text != "/mwp-begin --inherit" || !last.Opts.ExpandTemplates {

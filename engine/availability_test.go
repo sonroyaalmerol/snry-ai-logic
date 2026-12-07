@@ -202,7 +202,7 @@ func TestGuardrails_InputHandlerOrder(t *testing.T) {
 	}
 	e.engine.OnSessionStart(e.ctx)
 	res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: startPrompt, Source: "interactive"})
-	if res.Action != engine.InputHandled || res.SendAfter != "" {
+	if res.Action != engine.InputHandled || res.SendAfter != nil {
 		t.Fatalf("OnInput = %+v, want the availability handler to stop the chain", res)
 	}
 	if len(e.fake.Notifies) != 0 {
@@ -217,7 +217,7 @@ func TestGuardrails_InputHandlerOrder(t *testing.T) {
 	e.fake.SetCurrentModel(&ports.Current{Provider: "zai", ID: "glm-5.4"})
 	e.resetSelects()
 	res = e.engine.OnInput(e.ctx, engine.InputEvent{Text: startPrompt, Source: "interactive"})
-	if res.Action != engine.InputHandled || res.SendAfter != "/mwp" {
+	if res.Action != engine.InputHandled || res.SendAfter == nil || *res.SendAfter != (ports.SendSpec{Text: "/mwp", Opts: ports.SendOpts{ExpandTemplates: true}}) {
 		t.Fatalf("with a model the same prompt must auto-start: %+v", res)
 	}
 	if len(e.selectCalls()) != 0 {

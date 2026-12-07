@@ -37,9 +37,9 @@ type InputEvent struct {
 }
 
 type InputResult struct {
-	Action    InputAction `json:"action,omitempty"`
-	Text      string      `json:"text,omitempty"`
-	SendAfter string      `json:"sendAfter,omitempty"`
+	Action    InputAction     `json:"action,omitempty"`
+	Text      string          `json:"text,omitempty"`
+	SendAfter *ports.SendSpec `json:"sendAfter,omitempty"`
 }
 
 type ToolCallEvent struct {

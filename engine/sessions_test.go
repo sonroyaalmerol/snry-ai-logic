@@ -65,6 +65,12 @@ func TestGuardrails_MWPStart(t *testing.T) {
 	if marker.ID != id || marker.Stage != 0 || marker.Primary == nil || *marker.Primary != (ports.Current{Provider: "zai", ID: "glm-5.4"}) {
 		t.Fatalf("marker = %+v, want Research for %s with the zai/glm-5.4 primary", marker, id)
 	}
+	if got := e.lastMarkerEntry(); got != fmt.Sprintf(`{"id":%q,"stage":0,"primary":{"provider":"zai","id":"glm-5.4"}}`, id) {
+		t.Fatalf("stage marker entry = %s", got)
+	}
+	if entries := e.fake.CustomEntries(workflow.MarkerType); len(entries) != 1 {
+		t.Fatalf("stage marker entries = %s", entries)
+	}
 	e.expectMessage("/mwp-begin --inherit", true)
 
 	e.beginStage()
@@ -421,6 +427,7 @@ func TestGuardrails_MWPControl(t *testing.T) {
 	_, err = e.execute("mwp_control", `{"action":"jump"}`)
 	expectError(t, err, "Jump needs a target stage.")
 
+	statuses, toolSets := len(e.fake.Statuses), len(e.fake.ActiveToolsLog)
 	res, err := e.execute("mwp_control", `{"action":"pause"}`)
 	must(t, err)
 	if res.Text != "The workflow will pause after Research." || res.Terminate {
@@ -437,7 +444,26 @@ func TestGuardrails_MWPControl(t *testing.T) {
 	if st := e.readState(id); st.Paused {
 		t.Fatalf("state after resume = %+v", st)
 	}
-	e.expectStatus("MWP " + id + ": Research")
+	res, err = e.execute("mwp_control", `{"action":"resume"}`)
+	must(t, err)
+	if res.Text != "Resumed; finish this stage normally." || res.Terminate {
+		t.Fatalf("a second resume = %+v", res)
+	}
+	if len(e.fake.Statuses) != statuses || len(e.fake.ActiveToolsLog) != toolSets {
+		t.Fatalf("the pause and resume actions must not touch the status or tools: %+v %+v", e.fake.Statuses[statuses:], e.fake.ActiveToolsLog[toolSets:])
+	}
+	if got := e.fake.Statuses[len(e.fake.Statuses)-1].Text; got != "MWP "+id+": Research" {
+		t.Fatalf("status = %q", got)
+	}
+
+	must(t, e.engine.RunCommand(e.ctx, "mwp-pause", ""))
+	must(t, e.engine.RunCommand(e.ctx, "mwp-continue", ""))
+	if len(e.fake.Statuses) != statuses+2 || e.fake.Statuses[len(e.fake.Statuses)-1].Text != "MWP "+id+": Research" || len(e.fake.ActiveToolsLog) != toolSets {
+		t.Fatalf("only the continue command re-activates the stage: %+v %+v", e.fake.Statuses[statuses:], e.fake.ActiveToolsLog[toolSets:])
+	}
+	if st := e.readState(id); st.Paused {
+		t.Fatalf("state after continue = %+v", st)
+	}
 
 	e.advanceWithReceipt("advance")
 	res, err = e.execute("mwp_control", `{"action":"resume"}`)
@@ -605,7 +631,7 @@ func TestGuardrails_AutoStartViaInput(t *testing.T) {
 		{Text: strings.Repeat("a", workflow.HandoffBytes+1), Source: "interactive"},
 	}
 	for _, ev := range notStarted {
-		if res := e.engine.OnInput(e.ctx, ev); res.Action != "" || res.SendAfter != "" {
+		if res := e.engine.OnInput(e.ctx, ev); res.Action != "" || res.SendAfter != nil {
 			t.Fatalf("OnInput(%+v) = %+v, want pass-through", ev, res)
 		}
 	}
@@ -624,7 +650,7 @@ func TestGuardrails_AutoStartViaInput(t *testing.T) {
 	}
 
 	res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: startPrompt, Source: "interactive"})
-	if res.Action != engine.InputHandled || res.SendAfter != "/mwp" || res.Text != "" {
+	if res.Action != engine.InputHandled || res.Text != "" || res.SendAfter == nil || *res.SendAfter != (ports.SendSpec{Text: "/mwp", Opts: ports.SendOpts{ExpandTemplates: true}}) {
 		t.Fatalf("OnInput = %+v, want handled with a deferred /mwp", res)
 	}
 	e.expectNotify("info", "Opening a fresh MWP Research session.")
@@ -722,6 +748,9 @@ func TestGuardrails_MWPBeginInherit(t *testing.T) {
 	if cur := e.fake.Current(); cur == nil || cur.ID != "glm-5.4" || cur.Thinking != "high" {
 		t.Fatalf("current model = %+v", cur)
 	}
+	if got := e.lastMarkerEntry(); got != fmt.Sprintf(`{"id":%q,"stage":0,"primary":{"provider":"zai","id":"glm-5.4","thinking":"high"}}`, id) {
+		t.Fatalf("stage marker entry = %s", got)
+	}
 	e.expectMessage(fmt.Sprintf("MWP Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(e.store.RunDir(id), "task.md"), runstore.KickoffTail), false)
 
 	must(t, e.engine.RunCommand(e.ctx, "mwp-begin", "--inherit"))
@@ -760,6 +789,9 @@ func TestGuardrails_MWPBeginFailures(t *testing.T) {
 		e.expectNotify("warning", "No primary model is selected. Choose a model with /model, then run /mwp-begin.")
 		if len(e.fake.Messages) != 1 || len(e.fake.CustomEntries(workflow.StageStartedType)) != 0 {
 			t.Fatalf("no kickoff or started entry without a model: %+v", e.messages())
+		}
+		if got := e.lastMarkerEntry(); got != fmt.Sprintf(`{"id":%q,"stage":0}`, e.runID()) {
+			t.Fatalf("the marker must omit primary without a model: %s", got)
 		}
 	})
 }

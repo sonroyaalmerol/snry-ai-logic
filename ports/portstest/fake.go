@@ -68,7 +68,7 @@ type Fake struct {
 	SetModelFn   func(model ports.ModelRef) bool
 	AvailableFn  func() []ports.ModelRef
 	APIKeyFn     func(ctx context.Context, provider string) (string, error)
-	NewSessionFn func(ctx context.Context, marker ports.Marker, setup func(sessionID string) error) (bool, error)
+	NewSessionFn func(ctx context.Context, spec ports.NewSessionSpec) (bool, error)
 	WaitIdleFn   func(ctx context.Context) error
 	NowFn        func() time.Time
 	NewIDFn      func() string
@@ -261,25 +261,26 @@ func (f *Fake) SendUserMessage(text string, opts ports.SendOpts) {
 	f.Messages = append(f.Messages, SentMessage{Text: text, Opts: opts})
 }
 
-func (f *Fake) NewSession(ctx context.Context, marker ports.Marker, setup func(sessionID string) error) (bool, error) {
+func (f *Fake) NewSession(ctx context.Context, spec ports.NewSessionSpec) (bool, error) {
 	f.mu.Lock()
 	fn := f.NewSessionFn
 	f.mu.Unlock()
 	if fn != nil {
-		return fn(ctx, marker, setup)
+		return fn(ctx, spec)
 	}
 	nextID := f.NewID()
 	f.SetSessionID(nextID)
 	f.mu.Lock()
-	f.Entries = nil
+	f.Entries = slices.Clone(spec.Entries)
 	f.mu.Unlock()
-	f.AppendEntry("mwp-stage", marker)
-	if setup != nil {
-		if err := setup(nextID); err != nil {
+	if spec.Setup != nil {
+		if err := spec.Setup(nextID); err != nil {
 			return false, err
 		}
 	}
-	f.SendUserMessage("/mwp-begin --inherit", ports.SendOpts{ExpandTemplates: true})
+	if spec.Send != nil {
+		f.SendUserMessage(spec.Send.Text, spec.Send.Opts)
+	}
 	return false, nil
 }
 

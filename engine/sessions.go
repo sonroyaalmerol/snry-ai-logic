@@ -146,7 +146,11 @@ func (e *Engine) onInputSessions(ctx context.Context, ev InputEvent) InputResult
 	}
 	e.setQueued(&queuedTask{Task: ev.Text, SessionID: sess.SessionID(), Prior: e.priorContext()})
 	e.host.UI().Notify(ports.LevelInfo, workflow.NotifyAutoStartResearch)
-	return InputResult{Action: InputHandled, SendAfter: DispatchMWP}
+	return InputResult{Action: InputHandled, SendAfter: dispatchSpec()}
+}
+
+func dispatchSpec() *ports.SendSpec {
+	return &ports.SendSpec{Text: DispatchMWP, Opts: ports.SendOpts{ExpandTemplates: true}}
 }
 
 func (e *Engine) OnAgentSettled(ctx context.Context, ev SettledEvent) {
@@ -312,17 +316,23 @@ func (e *Engine) priorContext() *runstore.PriorRef {
 }
 
 func (e *Engine) startStage(ctx context.Context, marker ports.Marker, carry runstore.State) (bool, error) {
-	if cur := e.host.Models().Current(); cur != nil {
-		marker.Primary = cur
+	data, err := json.Marshal(ports.Marker{ID: marker.ID, Stage: marker.Stage, Primary: e.host.Models().Current()})
+	if err != nil {
+		return false, err
 	}
-	return e.host.Session().NewSession(ctx, marker, func(sessionID string) error {
-		return e.store.SaveState(marker.ID, runstore.State{
-			SessionID:  sessionID,
-			Stage:      marker.Stage,
-			Paused:     carry.Paused,
-			Recoveries: carry.Recoveries,
-		})
-	})
+	spec := ports.NewSessionSpec{
+		Entries: []ports.Entry{{Type: workflow.MarkerType, Data: data}},
+		Setup: func(sessionID string) error {
+			return e.store.SaveState(marker.ID, runstore.State{
+				SessionID:  sessionID,
+				Stage:      marker.Stage,
+				Paused:     carry.Paused,
+				Recoveries: carry.Recoveries,
+			})
+		},
+		Send: &ports.SendSpec{Text: BeginCommand, Opts: ports.SendOpts{ExpandTemplates: true}},
+	}
+	return e.host.Session().NewSession(ctx, spec)
 }
 
 func (e *Engine) cmdMWP(ctx context.Context, args string) error {
@@ -665,7 +675,6 @@ func (e *Engine) mwpControl(raw json.RawMessage) (ToolResult, error) {
 		if err != nil {
 			return ToolResult{}, err
 		}
-		e.activateStage(marker)
 		if saved.Outcome != "" {
 			e.setHandoffReady(session)
 			return reply(ReplyResumingNow, true)

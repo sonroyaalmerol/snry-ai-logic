@@ -23,6 +23,7 @@ const (
 	StopReasonAborted = "aborted"
 
 	BeginInherit = "--inherit"
+	BeginCommand = "/mwp-begin --inherit"
 	DispatchMWP  = "/mwp"
 	NextAuto     = "/mwp-next --auto"
 

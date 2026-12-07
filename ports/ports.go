@@ -54,6 +54,17 @@ type Entry struct {
 	Data json.RawMessage `json:"data"`
 }
 
+type SendSpec struct {
+	Text string   `json:"text"`
+	Opts SendOpts `json:"opts"`
+}
+
+type NewSessionSpec struct {
+	Entries []Entry
+	Setup   func(sessionID string) error
+	Send    *SendSpec
+}
+
 type Message struct {
 	Role      string `json:"role"`
 	Content   string `json:"content"`
@@ -100,7 +111,7 @@ type Session interface {
 	LastAssistantStop() string
 	AppendEntry(customType string, data any)
 	SendUserMessage(text string, opts SendOpts)
-	NewSession(ctx context.Context, marker Marker, setup func(sessionID string) error) (cancelled bool, err error)
+	NewSession(ctx context.Context, spec NewSessionSpec) (cancelled bool, err error)
 }
 
 type Models interface {

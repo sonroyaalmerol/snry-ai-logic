@@ -2,6 +2,8 @@ package portstest
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 	"testing"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/ports"
@@ -39,5 +41,58 @@ func TestFakeImplementsHost(t *testing.T) {
 	}
 	if cur := host.Models().Current(); cur == nil || cur.Key() != "zai/glm-5.4" {
 		t.Fatalf("unexpected current model: %+v", cur)
+	}
+}
+
+func TestFakeNewSessionAppliesSpec(t *testing.T) {
+	ctx := context.Background()
+	host := New(t.TempDir(), t.TempDir())
+	host.AppendEntry("stale-note", map[string]int{"n": 0})
+	var setupSession string
+	var seenInSetup []string
+	spec := ports.NewSessionSpec{
+		Entries: []ports.Entry{
+			{Type: "custom-note", Data: json.RawMessage(`{"n":1}`)},
+			{Type: "custom-note", Data: json.RawMessage(`{"n":2}`)},
+		},
+		Setup: func(sessionID string) error {
+			setupSession = sessionID
+			for _, raw := range host.CustomEntries("custom-note") {
+				seenInSetup = append(seenInSetup, string(raw))
+			}
+			return nil
+		},
+		Send: &ports.SendSpec{Text: "hello there", Opts: ports.SendOpts{DeliverAs: "steer"}},
+	}
+	cancelled, err := host.NewSession(ctx, spec)
+	if err != nil || cancelled {
+		t.Fatalf("NewSession = %v, %v", cancelled, err)
+	}
+	if setupSession != host.SessionID() || setupSession == "" {
+		t.Fatalf("setup ran for %q, session is %q", setupSession, host.SessionID())
+	}
+	if !slices.Equal(seenInSetup, []string{"{\"n\":1}", "{\"n\":2}"}) {
+		t.Fatalf("entries visible inside setup = %q", seenInSetup)
+	}
+	if got := host.CustomEntries("stale-note"); got != nil {
+		t.Fatalf("a new session must start without the old entries: %s", got)
+	}
+	if len(host.Messages) != 1 || host.Messages[0] != (SentMessage{Text: "hello there", Opts: ports.SendOpts{DeliverAs: "steer"}}) {
+		t.Fatalf("messages = %+v", host.Messages)
+	}
+
+	before := host.SessionID()
+	host.NewSessionFn = func(_ context.Context, got ports.NewSessionSpec) (bool, error) {
+		if len(got.Entries) != 0 || got.Setup != nil || got.Send != nil {
+			t.Fatalf("scripted spec = %+v", got)
+		}
+		return true, nil
+	}
+	cancelled, err = host.NewSession(ctx, ports.NewSessionSpec{})
+	if err != nil || !cancelled {
+		t.Fatalf("scripted NewSession = %v, %v", cancelled, err)
+	}
+	if host.SessionID() != before || len(host.Messages) != 1 {
+		t.Fatalf("a cancelled session must change nothing: %q %+v", host.SessionID(), host.Messages)
 	}
 }
