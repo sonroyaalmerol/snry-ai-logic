@@ -1,0 +1,36 @@
+package workflow
+
+import (
+	"regexp"
+	"strings"
+)
+
+var (
+	directActionRe = regexp.MustCompile(`(?i)^(?:(?:please|now|first)\s*[,;:]?\s*|(?:can|could|would|will) you\s+|(?:i (?:want|need)(?: you)? to|let(?:'|’)s)\s+)*(?:add|build|change|debug|design|evaluate|fix|implement|investigate|migrate|optimize|port|redesign|refactor|replace|rewrite|support|trace|update|wire)\b`)
+	largerTaskRe   = regexp.MustCompile(`(?i)\b(?:implement|refactor|redesign|rewrite|migrate|port|debug|investigate|optimize)\b|\bacross\b|\b(?:and|then)\s+(?:add|change|fix|implement|migrate|remove|test|update|verify|wire)\b`)
+	smallTaskRe    = regexp.MustCompile(`(?i)\b(?:typo|(?:one|single|1)[- ]line|quick fix|formatting[- ]only|indentation[- ]only)\b`)
+	auditActionRe  = regexp.MustCompile(`(?i)^(?:(?:please|now|first)\s*[,;:]?\s*|(?:can|could|would|will) you\s+|(?:i (?:want|need)(?: you)? to|let(?:'|’)s)\s+)*(?:audit|review|inspect|scan|find|look for|check(?: and see)?|do (?:an? )?(?:audit|review))\b`)
+	auditTargetRe  = regexp.MustCompile(`(?i)\b(?:repo(?:sitory)?|codebase|project|working tree|packages?|modules?|implementation|source code|diff)\b`)
+	auditGoalRe    = regexp.MustCompile(`(?i)\b(?:bugs?|issues?|regressions?|defects?|correctness|broken behavior)\b`)
+	broadAuditRe   = regexp.MustCompile(`(?i)\b(?:audit|review|inspect|scan)\b.*\b(?:repo(?:sitory)?|codebase|project|working tree|packages?|modules?|implementation|source code|diff)\b`)
+	vagueRe        = regexp.MustCompile(`(?i)^(?:it|this|that|them|those|what we discussed|(?:the|our)\s+(?:(?:agreed|chosen|previous|proposed)\s+)?(?:plan|design|proposal|changes?|fix|option))(?:\s+(?:above|now|please|from earlier|as (?:planned|discussed)))?[.!?]*$`)
+)
+
+func ShouldStartWorkflow(input string) bool {
+	text := strings.Join(strings.Fields(input), " ")
+	if smallTaskRe.MatchString(text) {
+		return false
+	}
+	if auditActionRe.MatchString(text) && auditTargetRe.MatchString(text) && (auditGoalRe.MatchString(text) || broadAuditRe.MatchString(text)) {
+		return true
+	}
+	loc := directActionRe.FindStringIndex(text)
+	if loc == nil {
+		return false
+	}
+	rest := strings.TrimSpace(text[loc[1]:])
+	if vagueRe.MatchString(rest) {
+		return false
+	}
+	return len(strings.Split(text, " ")) >= 5 && largerTaskRe.MatchString(text)
+}

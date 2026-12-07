@@ -1,0 +1,490 @@
+package runstore
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sonroyaalmerol/snry-ai-logic/ports"
+	"github.com/sonroyaalmerol/snry-ai-logic/ports/portstest"
+	"github.com/sonroyaalmerol/snry-ai-logic/workflow"
+)
+
+func TestGuardrails_Kickoff(t *testing.T) {
+	agentDir := t.TempDir()
+	store := New(agentDir)
+	id := "run-kick01"
+	kickRun := store.RunDir(id)
+	if err := os.MkdirAll(kickRun, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	plain, err := store.Kickoff(id, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plain, "previous handoff: "+filepath.Join(kickRun, "02_design", "output", "design.md")) {
+		t.Fatalf("missing previous handoff in kickoff: %q", plain)
+	}
+	if !strings.Contains(plain, "never wait for the operator") {
+		t.Fatalf("missing autonomous tail in kickoff: %q", plain)
+	}
+	if strings.Contains(plain, "Recovery pass") || strings.Contains(plain, "overrides") {
+		t.Fatalf("unexpected recovery or overrides in plain kickoff: %q", plain)
+	}
+	wantPlain := "MWP Plan (run-kick01). Read this stage contract: " +
+		filepath.Join(agentDir, "workflows", "mwp", "stages", "03_plan", "CONTEXT.md") +
+		". Task: " + filepath.Join(kickRun, "task.md") +
+		"; previous handoff: " + filepath.Join(kickRun, "02_design", "output", "design.md") +
+		". " + KickoffTail
+	if plain != wantPlain {
+		t.Fatalf("plain kickoff mismatch:\ngot:  %q\nwant: %q", plain, wantPlain)
+	}
+
+	if _, err := store.WriteNote(id, "recovery-1.md", "blocked\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.WriteNote(id, "overrides.md", "- prefer X\n"); err != nil {
+		t.Fatal(err)
+	}
+	recovering, err := store.Kickoff(id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(recovering, "Recovery pass: earlier attempts were blocked. Read "+filepath.Join(kickRun, "recovery-1.md")) {
+		t.Fatalf("missing recovery pass in kickoff: %q", recovering)
+	}
+	if !strings.Contains(recovering, "overrides take precedence over contract defaults: read "+filepath.Join(kickRun, "overrides.md")) {
+		t.Fatalf("missing overrides in kickoff: %q", recovering)
+	}
+	if strings.Contains(recovering, "previous handoff") {
+		t.Fatalf("unexpected previous handoff in stage 0 kickoff: %q", recovering)
+	}
+	if strings.Contains(recovering, "continues an earlier run") {
+		t.Fatalf("unexpected prior run in kickoff: %q", recovering)
+	}
+
+	if _, err := store.WriteNote(id, "prior.md", "audit\n"); err != nil {
+		t.Fatal(err)
+	}
+	withPrior, err := store.Kickoff(id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(withPrior, "continues an earlier run; its findings are in "+filepath.Join(kickRun, "prior.md")) {
+		t.Fatalf("missing prior.md in kickoff: %q", withPrior)
+	}
+	wantFull := "MWP Research (run-kick01). Read this stage contract: " +
+		filepath.Join(agentDir, "workflows", "mwp", "stages", "01_research", "CONTEXT.md") +
+		". Task: " + filepath.Join(kickRun, "task.md") + ". " +
+		"Recovery pass: earlier attempts were blocked. Read " + filepath.Join(kickRun, "recovery-1.md") + " and find a different safe approach that resolves those blockers; do not repeat a rejected approach. " +
+		"This continues an earlier run; its findings are in " + filepath.Join(kickRun, "prior.md") + ". " +
+		"Operator overrides take precedence over contract defaults: read " + filepath.Join(kickRun, "overrides.md") + ". " +
+		KickoffTail
+	if withPrior != wantFull {
+		t.Fatalf("full kickoff mismatch:\ngot:  %q\nwant: %q", withPrior, wantFull)
+	}
+}
+
+func TestGuardrails_StageReadProblem(t *testing.T) {
+	agentDir := t.TempDir()
+	project := t.TempDir()
+	outside := t.TempDir()
+	store := New(agentDir)
+	id := "run-kick01"
+	kickRun := store.RunDir(id)
+
+	for _, dir := range []string{
+		kickRun,
+		filepath.Join(project, "internal", ".git-like"),
+		filepath.Join(project, ".git"),
+		filepath.Dir(store.ContractPath(0)),
+		filepath.Dir(store.ContractPath(2)),
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files := map[string]string{
+		filepath.Join(project, "internal", "workflow.go"):              "package x\n",
+		filepath.Join(project, "internal", ".git-like", "keep.go"):     "package x\n",
+		filepath.Join(project, ".git", "config"):                       "secret\n",
+		filepath.Join(outside, "secret.txt"):                           "secret\n",
+		filepath.Join(kickRun, "cwd.txt"):                              project,
+		filepath.Join(kickRun, "task.md"):                              "task\n",
+		filepath.Join(kickRun, "01_research", "output", "research.md"): "x\n",
+		filepath.Join(kickRun, "01_research", "output", "scout-1.md"):  "x\n",
+		filepath.Join(kickRun, "02_design", "output", "design.md"):     "x\n",
+		store.ContractPath(0):                                          "# Research\n",
+		store.ContractPath(2):                                          "# Plan\n",
+	}
+	for path, body := range files {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(project, "escape.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(project, ".git", "config"), filepath.Join(project, "gitconf.txt")); err != nil {
+		t.Fatal(err)
+	}
+
+	planMarker := ports.Marker{ID: id, Stage: 2}
+	for _, allowed := range []string{
+		filepath.Join(kickRun, "01_research", "output", "research.md"),
+		filepath.Join(kickRun, "01_research", "output", "scout-1.md"),
+		filepath.Join(kickRun, "02_design", "output", "design.md"),
+		"internal/workflow.go",
+		"@internal/workflow.go",
+		"internal/.git-like/keep.go",
+		store.ContractPath(2),
+	} {
+		if got := store.StageReadProblem(project, planMarker, allowed); got != "" {
+			t.Fatalf("Plan StageReadProblem(%q) = %q, want empty", allowed, got)
+		}
+	}
+
+	if got := store.StageReadProblem(project, ports.Marker{ID: id, Stage: 1}, filepath.Join(project, "internal", "workflow.go")); got != "" {
+		t.Fatalf("Design StageReadProblem(project file) = %q, want empty", got)
+	}
+
+	for _, blocked := range []string{
+		".git/config",
+		".git",
+		filepath.Join(kickRun, "cwd.txt"),
+		"escape.txt",
+		"gitconf.txt",
+	} {
+		got := store.StageReadProblem(project, planMarker, blocked)
+		if !strings.Contains(got, "Readable here") || got != ErrReadStageBlocked {
+			t.Fatalf("Plan StageReadProblem(%q) = %q, want %q", blocked, got, ErrReadStageBlocked)
+		}
+	}
+
+	if got := store.StageReadProblem(project, planMarker, filepath.Join(agentDir, "auth.json")); !strings.Contains(got, "does not exist") || got != ErrReadNotExist {
+		t.Fatalf("Plan StageReadProblem(missing) = %q, want %q", got, ErrReadNotExist)
+	}
+
+	resMarker := ports.Marker{ID: id, Stage: 0}
+	if got := store.StageReadProblem(project, resMarker, "internal/workflow.go"); !strings.Contains(got, "through agy_worker") || got != ErrReadResearchBlocked {
+		t.Fatalf("Research StageReadProblem(source) = %q, want %q", got, ErrReadResearchBlocked)
+	}
+	if got := store.StageReadProblem(project, resMarker, filepath.Join(kickRun, "01_research", "output", "scout-1.md")); got != "" {
+		t.Fatalf("Research StageReadProblem(scout-1.md) = %q, want empty", got)
+	}
+	if got := store.StageReadProblem(project, resMarker, store.ContractPath(0)); got != "" {
+		t.Fatalf("Research StageReadProblem(contract) = %q, want empty", got)
+	}
+}
+
+func TestGuardrails_ReceiptsAndResearchInputs(t *testing.T) {
+	agentDir := t.TempDir()
+	store := New(agentDir)
+	fake := portstest.New(agentDir, t.TempDir())
+	id := "run-abc123"
+
+	if store.HasWorkerReceipt(fake, id, "discover") {
+		t.Fatal("expected false before any receipts")
+	}
+	fake.AppendEntry(workflow.WorkerReceiptType, map[string]any{
+		"runId":    id,
+		"stage":    "discover",
+		"artifact": "research.md",
+		"model":    "glm",
+	})
+	if !store.HasWorkerReceipt(fake, id, "discover") {
+		t.Fatal("expected discover receipt to be found")
+	}
+	if store.HasWorkerReceipt(fake, id, "review") {
+		t.Fatal("expected review receipt to be false")
+	}
+	if store.HasWorkerReceipt(fake, "run-other1", "discover") {
+		t.Fatal("expected other runId receipt to be false")
+	}
+
+	researchOut := store.StageOutput(id, workflow.StageResearch)
+	firstPass := filepath.Join(researchOut, "scout.md")
+	secondPass := filepath.Join(researchOut, "scout-11111111-2222-4333-8444-555555555555.md")
+	for _, artifact := range []string{
+		firstPass,
+		secondPass,
+		firstPass,
+		filepath.Join(agentDir, "unrelated.md"),
+		filepath.Join(agentDir, "scout.md"),
+		filepath.Join(researchOut, "sub", "scout.md"),
+		filepath.Join(researchOut, "scout-bad.md"),
+	} {
+		fake.AppendEntry(workflow.WorkerReceiptType, map[string]any{
+			"runId":    id,
+			"stage":    "discover",
+			"artifact": artifact,
+			"model":    "glm",
+		})
+	}
+	got := store.ResearchInputs(fake, id)
+	want := []string{firstPass, secondPass}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ResearchInputs = %v, want %v", got, want)
+	}
+}
+
+func TestCreateRunAndNotes(t *testing.T) {
+	agentDir := t.TempDir()
+	project := t.TempDir()
+	store := New(agentDir)
+
+	priorFile := filepath.Join(t.TempDir(), "execution.md")
+	if err := os.WriteFile(priorFile, []byte("prior findings\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	id, root, err := store.CreateRun(CreateRunOpts{
+		Cwd:     project,
+		Task:    "Fix retry handling",
+		Context: "  Findings from audit  ",
+		Stage:   workflow.StageDesign,
+		Prior:   &PriorRef{ID: "run-5cMuph", Path: priorFile},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !workflow.ValidRunID(id) {
+		t.Fatalf("CreateRun id = %q does not match run-XXXXXX", id)
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o700 {
+		t.Fatalf("run dir mode = %o, want 0700", info.Mode().Perm())
+	}
+
+	cwdData, err := os.ReadFile(filepath.Join(root, "cwd.txt"))
+	if err != nil || string(cwdData) != project {
+		t.Fatalf("cwd.txt = %q, err = %v", cwdData, err)
+	}
+	taskData, err := os.ReadFile(filepath.Join(root, "task.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTask := "Fix retry handling\n\nFollow-up to run-5cMuph. Its final handoff is in prior.md; resolve references such as \"it\" or \"those\" against it.\n"
+	if string(taskData) != wantTask {
+		t.Fatalf("task.md = %q, want %q", taskData, wantTask)
+	}
+	priorData, err := os.ReadFile(filepath.Join(root, "prior.md"))
+	if err != nil || string(priorData) != "prior findings\n" {
+		t.Fatalf("prior.md = %q, err = %v", priorData, err)
+	}
+	seedData, err := os.ReadFile(store.ArtifactPath(id, workflow.StageResearch))
+	if err != nil || string(seedData) != "Findings from audit\n" {
+		t.Fatalf("seed artifact = %q, err = %v", seedData, err)
+	}
+
+	if _, err := store.AppendNote(id, "overrides.md", "- (Design) first\n"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendNote(id, "overrides.md", "- (Plan) second\n"); err != nil {
+		t.Fatal(err)
+	}
+	ovData, err := os.ReadFile(filepath.Join(root, "overrides.md"))
+	if err != nil || string(ovData) != "- (Design) first\n- (Plan) second\n" {
+		t.Fatalf("overrides.md = %q, err = %v", ovData, err)
+	}
+
+	if _, err := store.CopyRecovery(id, 2, priorFile); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CopyRecovery(id, 1, priorFile); err != nil {
+		t.Fatal(err)
+	}
+	recs, err := store.RecoveryPaths(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRecs := []string{
+		filepath.Join(root, "recovery-1.md"),
+		filepath.Join(root, "recovery-2.md"),
+	}
+	if !slices.Equal(recs, wantRecs) {
+		t.Fatalf("RecoveryPaths = %v, want %v", recs, wantRecs)
+	}
+}
+
+func TestStatePersistenceAndAssertActive(t *testing.T) {
+	store := New(t.TempDir())
+	id, root, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	zero := 0
+	initial := State{
+		SessionID:  "sess-1",
+		Stage:      workflow.StageDesign,
+		Recoveries: 1,
+		Jump:       &zero,
+	}
+	if err := store.SaveState(id, initial); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(filepath.Join(root, "state.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("state.json mode = %o, want 0600", info.Mode().Perm())
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".tmp") {
+			t.Fatalf("leftover tmp file: %s", entry.Name())
+		}
+	}
+
+	got, err := store.ReadState(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SessionID != "sess-1" || got.Stage != workflow.StageDesign || got.Jump == nil || *got.Jump != 0 {
+		t.Fatalf("ReadState = %+v", got)
+	}
+
+	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: workflow.StageDesign}, "sess-1"); err != nil {
+		t.Fatalf("expected active session, got %v", err)
+	}
+	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: workflow.StageDesign}, "sess-2"); err == nil || err.Error() != ErrStageSessionClosed {
+		t.Fatalf("expected closed session error for wrong sessionId, got %v", err)
+	}
+	if _, err := store.UpdateState(id, func(st *State) { st.Completed = true }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: workflow.StageDesign}, "sess-1"); err == nil || err.Error() != ErrStageSessionClosed {
+		t.Fatalf("expected closed session error after completed, got %v", err)
+	}
+}
+
+func TestAdvanceLock(t *testing.T) {
+	store := New(t.TempDir())
+	id, root, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	release, err := store.AcquireAdvanceLock(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockPath := filepath.Join(root, "advance.lock")
+	info, err := os.Stat(lockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("advance.lock mode = %o, want 0600", info.Mode().Perm())
+	}
+
+	if _, err := store.AcquireAdvanceLock(id); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected ErrExist on held lock, got %v", err)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(lockPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected lock file removed, got %v", err)
+	}
+
+	release2, err := store.AcquireAdvanceLock(id)
+	if err != nil {
+		t.Fatalf("expected re-acquire after release, got %v", err)
+	}
+	if err := release2(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSaveAndReadHandoff(t *testing.T) {
+	store := New(t.TempDir())
+	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.SaveHandoff(id, workflow.StageResearch, "   "); err == nil || err.Error() != ErrSaveHandoffInvalid {
+		t.Fatalf("expected empty handoff error, got %v", err)
+	}
+	if _, err := store.SaveHandoff(id, workflow.StageResearch, strings.Repeat("a", workflow.HandoffBytes)); err == nil || err.Error() != ErrSaveHandoffInvalid {
+		t.Fatalf("expected oversized handoff error (16384 + newline = 16385), got %v", err)
+	}
+
+	maxBody := strings.Repeat("a", workflow.HandoffBytes-1)
+	path, err := store.SaveHandoff(id, workflow.StageResearch, "  "+maxBody+"  ")
+	if err != nil {
+		t.Fatalf("expected 16384-byte handoff to save, got %v", err)
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("handoff stat mode = %v, err = %v", info, err)
+	}
+
+	gotPath, gotText, err := store.ReadHandoff(id, workflow.StageResearch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != path || gotText != maxBody+"\n" {
+		t.Fatalf("ReadHandoff mismatch: path=%q len=%d", gotPath, len(gotText))
+	}
+
+	if err := os.WriteFile(path, []byte("   \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.ReadHandoff(id, workflow.StageResearch); err == nil || err.Error() != ErrReadHandoffInvalid {
+		t.Fatalf("expected invalid handoff on whitespace file, got %v", err)
+	}
+
+	_ = os.Remove(path)
+	other := filepath.Join(t.TempDir(), "real.md")
+	if err := os.WriteFile(other, []byte("# ok\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.ReadHandoff(id, workflow.StageResearch); err == nil || err.Error() != ErrReadHandoffInvalid {
+		t.Fatalf("expected symlink handoff rejection, got %v", err)
+	}
+}
+
+func TestStageMarker(t *testing.T) {
+	fake := portstest.New(t.TempDir(), t.TempDir())
+	if _, ok := StageMarker(fake); ok {
+		t.Fatal("expected no marker initially")
+	}
+	fake.AppendEntry(workflow.MarkerType, map[string]any{"id": "bad-id", "stage": 0})
+	fake.AppendEntry(workflow.MarkerType, map[string]any{"id": "run-abc123", "stage": 9})
+	if _, ok := StageMarker(fake); ok {
+		t.Fatal("expected invalid markers to be ignored")
+	}
+	fake.AppendEntry(workflow.MarkerType, ports.Marker{
+		ID:      "run-abc123",
+		Stage:   workflow.StageResearch,
+		Primary: &ports.Current{Provider: "zai", ID: "glm-5.4", Thinking: "high"},
+	})
+	fake.AppendEntry(workflow.MarkerType, ports.Marker{
+		ID:    "run-abc123",
+		Stage: workflow.StagePlan,
+	})
+	got, ok := StageMarker(fake)
+	if !ok || got.ID != "run-abc123" || got.Stage != workflow.StagePlan {
+		t.Fatalf("StageMarker = %+v, %v", got, ok)
+	}
+}
