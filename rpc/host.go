@@ -1,0 +1,438 @@
+package rpc
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/sonroyaalmerol/snry-ai-logic/ports"
+)
+
+type tokenKey struct{}
+
+func withToken(ctx context.Context, token string) context.Context {
+	return context.WithValue(ctx, tokenKey{}, token)
+}
+
+func tokenFrom(ctx context.Context) string {
+	token, _ := ctx.Value(tokenKey{}).(string)
+	return token
+}
+
+type CtxField struct {
+	Ctx string `json:"ctx,omitempty"`
+}
+
+func (c *CtxField) setCtx(token string) {
+	c.Ctx = token
+}
+
+type ctxSetter interface {
+	setCtx(string)
+}
+
+type RemoteHost struct {
+	conn *Conn
+
+	mu       sync.Mutex
+	inflight []string
+	setups   map[string]func(sessionID string) error
+}
+
+var _ ports.Host = (*RemoteHost)(nil)
+
+func newRemoteHost(conn *Conn) *RemoteHost {
+	return &RemoteHost{conn: conn, setups: map[string]func(sessionID string) error{}}
+}
+
+func (h *RemoteHost) UI() ports.UI           { return &remoteUI{h} }
+func (h *RemoteHost) Session() ports.Session { return &remoteSession{h} }
+func (h *RemoteHost) Models() ports.Models   { return &remoteModels{h} }
+func (h *RemoteHost) Tools() ports.Tools     { return &remoteTools{h} }
+func (h *RemoteHost) Env() ports.Env         { return &remoteEnv{h} }
+
+func (h *RemoteHost) enter(token string) {
+	h.mu.Lock()
+	h.inflight = append(h.inflight, token)
+	h.mu.Unlock()
+}
+
+func (h *RemoteHost) exit(token string) {
+	h.mu.Lock()
+	for i := len(h.inflight) - 1; i >= 0; i-- {
+		if h.inflight[i] == token {
+			h.inflight = slices.Delete(h.inflight, i, i+1)
+			break
+		}
+	}
+	h.mu.Unlock()
+}
+
+func (h *RemoteHost) ambient() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.inflight) == 0 {
+		return ""
+	}
+	return h.inflight[len(h.inflight)-1]
+}
+
+func (h *RemoteHost) registerSetup(setup func(sessionID string) error) string {
+	id := newID()
+	h.mu.Lock()
+	h.setups[id] = setup
+	h.mu.Unlock()
+	return id
+}
+
+func (h *RemoteHost) runSetup(id, sessionID string) error {
+	h.mu.Lock()
+	setup := h.setups[id]
+	delete(h.setups, id)
+	h.mu.Unlock()
+	if setup == nil {
+		return &Error{Code: CodeInvalidParams, Message: "unknown setupId " + id}
+	}
+	return setup(sessionID)
+}
+
+func (h *RemoteHost) call(ctx context.Context, method string, params any, result any) error {
+	token := tokenFrom(ctx)
+	if token == "" {
+		token = h.ambient()
+	}
+	if setter, ok := params.(ctxSetter); ok {
+		setter.setCtx(token)
+	}
+	raw, err := h.conn.Call(ctx, method, params)
+	if err != nil {
+		return err
+	}
+	if result == nil {
+		return nil
+	}
+	return json.Unmarshal(raw, result)
+}
+
+func newID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+type UINotifyParams struct {
+	CtxField
+	Level   string `json:"level"`
+	Message string `json:"message"`
+}
+
+type UISetStatusParams struct {
+	CtxField
+	Key  string `json:"key"`
+	Text string `json:"text"`
+}
+
+type UISetWidgetParams struct {
+	CtxField
+	Key   string   `json:"key"`
+	Lines []string `json:"lines"`
+}
+
+type UISelectParams struct {
+	CtxField
+	Title   string   `json:"title"`
+	Options []string `json:"options"`
+}
+
+type UISelectResult struct {
+	Selected string `json:"selected"`
+	OK       bool   `json:"ok"`
+}
+
+type UIEditorParams struct {
+	CtxField
+	Title   string `json:"title"`
+	Content string `json:"content"`
+}
+
+type remoteUI struct {
+	*RemoteHost
+}
+
+var _ ports.UI = (*remoteUI)(nil)
+
+func (u *remoteUI) Notify(level, msg string) {
+	_ = u.call(u.conn.Context(), MethodUINotify, &UINotifyParams{Level: level, Message: msg}, nil)
+}
+
+func (u *remoteUI) SetStatus(key, text string) {
+	_ = u.call(u.conn.Context(), MethodUISetStatus, &UISetStatusParams{Key: key, Text: text}, nil)
+}
+
+func (u *remoteUI) SetWidget(key string, lines []string) {
+	_ = u.call(u.conn.Context(), MethodUISetWidget, &UISetWidgetParams{Key: key, Lines: lines}, nil)
+}
+
+func (u *remoteUI) Select(ctx context.Context, title string, options []string) (string, bool) {
+	var res UISelectResult
+	if err := u.call(ctx, MethodUISelect, &UISelectParams{Title: title, Options: options}, &res); err != nil {
+		return "", false
+	}
+	return res.Selected, res.OK
+}
+
+func (u *remoteUI) Editor(ctx context.Context, title, content string) {
+	_ = u.call(ctx, MethodUIEditor, &UIEditorParams{Title: title, Content: content}, nil)
+}
+
+func (u *remoteUI) HasUI() bool {
+	var has bool
+	if err := u.call(u.conn.Context(), MethodUIHasUI, &CtxField{}, &has); err != nil {
+		return false
+	}
+	return has
+}
+
+type SessionCustomEntriesParams struct {
+	CtxField
+	Type string `json:"type"`
+}
+
+type SessionAppendEntryParams struct {
+	CtxField
+	Type string          `json:"type"`
+	Data json.RawMessage `json:"data"`
+}
+
+type SessionSendMessageParams struct {
+	CtxField
+	Text string         `json:"text"`
+	Opts ports.SendOpts `json:"opts"`
+}
+
+type SessionNewSessionParams struct {
+	CtxField
+	Entries []ports.Entry   `json:"entries"`
+	SetupID string          `json:"setupId,omitempty"`
+	Send    *ports.SendSpec `json:"send"`
+}
+
+type SessionNewSessionResult struct {
+	Cancelled bool `json:"cancelled"`
+}
+
+type remoteSession struct {
+	*RemoteHost
+}
+
+var _ ports.Session = (*remoteSession)(nil)
+
+func (s *remoteSession) SessionID() string {
+	var id string
+	_ = s.call(s.conn.Context(), MethodSessionSessionID, &CtxField{}, &id)
+	return id
+}
+
+func (s *remoteSession) Cwd() string {
+	var dir string
+	_ = s.call(s.conn.Context(), MethodSessionCwd, &CtxField{}, &dir)
+	return dir
+}
+
+func (s *remoteSession) IsIdle() bool {
+	var idle bool
+	_ = s.call(s.conn.Context(), MethodSessionIsIdle, &CtxField{}, &idle)
+	return idle
+}
+
+func (s *remoteSession) WaitForIdle(ctx context.Context) error {
+	return s.call(ctx, MethodSessionWaitForIdle, &CtxField{}, nil)
+}
+
+func (s *remoteSession) CustomEntries(customType string) []json.RawMessage {
+	var entries []json.RawMessage
+	_ = s.call(s.conn.Context(), MethodSessionCustomEntries, &SessionCustomEntriesParams{Type: customType}, &entries)
+	return entries
+}
+
+func (s *remoteSession) LastAssistantStop() string {
+	var stop string
+	_ = s.call(s.conn.Context(), MethodSessionLastStop, &CtxField{}, &stop)
+	return stop
+}
+
+func (s *remoteSession) AppendEntry(customType string, data any) {
+	raw, err := json.Marshal(data)
+	if err != nil {
+		raw = []byte("null")
+	}
+	_ = s.call(s.conn.Context(), MethodSessionAppendEntry, &SessionAppendEntryParams{Type: customType, Data: raw}, nil)
+}
+
+func (s *remoteSession) SendUserMessage(text string, opts ports.SendOpts) {
+	_ = s.call(s.conn.Context(), MethodSessionSendMessage, &SessionSendMessageParams{Text: text, Opts: opts}, nil)
+}
+
+func (s *remoteSession) NewSession(ctx context.Context, spec ports.NewSessionSpec) (bool, error) {
+	entries := spec.Entries
+	if entries == nil {
+		entries = []ports.Entry{}
+	}
+	p := SessionNewSessionParams{Entries: entries, Send: spec.Send}
+	if spec.Setup != nil {
+		p.SetupID = s.registerSetup(spec.Setup)
+	}
+	var res SessionNewSessionResult
+	if err := s.call(ctx, MethodSessionNewSession, &p, &res); err != nil {
+		return false, err
+	}
+	return res.Cancelled, nil
+}
+
+type ModelsFindParams struct {
+	CtxField
+	Provider string `json:"provider"`
+	ID       string `json:"id"`
+}
+
+type ModelsFindResult struct {
+	Model ports.ModelRef `json:"model"`
+	OK    bool           `json:"ok"`
+}
+
+type ModelsSetModelParams struct {
+	CtxField
+	Model ports.ModelRef `json:"model"`
+}
+
+type ModelsSetThinkingParams struct {
+	CtxField
+	Level string `json:"level"`
+}
+
+type ModelsAPIKeyParams struct {
+	CtxField
+	Provider string `json:"provider"`
+}
+
+type ModelsCompleteParams struct {
+	CtxField
+	ports.CompleteRequest
+}
+
+type remoteModels struct {
+	*RemoteHost
+}
+
+var _ ports.Models = (*remoteModels)(nil)
+
+func (m *remoteModels) Current() *ports.Current {
+	var cur *ports.Current
+	if err := m.call(m.conn.Context(), MethodModelsCurrent, &CtxField{}, &cur); err != nil {
+		return nil
+	}
+	return cur
+}
+
+func (m *remoteModels) Find(provider, id string) (ports.ModelRef, bool) {
+	var res ModelsFindResult
+	if err := m.call(m.conn.Context(), MethodModelsFind, &ModelsFindParams{Provider: provider, ID: id}, &res); err != nil {
+		return ports.ModelRef{}, false
+	}
+	return res.Model, res.OK
+}
+
+func (m *remoteModels) SetModel(model ports.ModelRef) bool {
+	var ok bool
+	if err := m.call(m.conn.Context(), MethodModelsSetModel, &ModelsSetModelParams{Model: model}, &ok); err != nil {
+		return false
+	}
+	return ok
+}
+
+func (m *remoteModels) SetThinking(level string) {
+	_ = m.call(m.conn.Context(), MethodModelsSetThinking, &ModelsSetThinkingParams{Level: level}, nil)
+}
+
+func (m *remoteModels) APIKey(ctx context.Context, provider string) (string, error) {
+	var key string
+	if err := m.call(ctx, MethodModelsAPIKey, &ModelsAPIKeyParams{Provider: provider}, &key); err != nil {
+		return "", err
+	}
+	return key, nil
+}
+
+func (m *remoteModels) Available() []ports.ModelRef {
+	var models []ports.ModelRef
+	_ = m.call(m.conn.Context(), MethodModelsAvailable, &CtxField{}, &models)
+	return models
+}
+
+func (m *remoteModels) Complete(ctx context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {
+	var res ports.CompleteResponse
+	if err := m.call(ctx, MethodModelsComplete, &ModelsCompleteParams{CompleteRequest: req}, &res); err != nil {
+		return ports.CompleteResponse{}, err
+	}
+	return res, nil
+}
+
+type ToolsSetActiveParams struct {
+	CtxField
+	Names []string `json:"names"`
+}
+
+type remoteTools struct {
+	*RemoteHost
+}
+
+var _ ports.Tools = (*remoteTools)(nil)
+
+func (t *remoteTools) All() []string {
+	var names []string
+	_ = t.call(t.conn.Context(), MethodToolsAll, &CtxField{}, &names)
+	return names
+}
+
+func (t *remoteTools) Active() []string {
+	var names []string
+	_ = t.call(t.conn.Context(), MethodToolsActive, &CtxField{}, &names)
+	return names
+}
+
+func (t *remoteTools) SetActive(names []string) {
+	_ = t.call(t.conn.Context(), MethodToolsSetActive, &ToolsSetActiveParams{Names: names}, nil)
+}
+
+type remoteEnv struct {
+	*RemoteHost
+}
+
+var _ ports.Env = (*remoteEnv)(nil)
+
+func (e *remoteEnv) AgentDir() string {
+	var dir string
+	_ = e.call(e.conn.Context(), MethodEnvAgentDir, &CtxField{}, &dir)
+	return dir
+}
+
+func (e *remoteEnv) Now() time.Time {
+	var millis int64
+	if err := e.call(e.conn.Context(), MethodEnvNow, &CtxField{}, &millis); err != nil {
+		return time.Now()
+	}
+	return time.UnixMilli(millis)
+}
+
+func (e *remoteEnv) NewID() string {
+	var id string
+	if err := e.call(e.conn.Context(), MethodEnvNewID, &CtxField{}, &id); err != nil {
+		return newID()
+	}
+	return id
+}
