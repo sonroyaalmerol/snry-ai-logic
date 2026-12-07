@@ -32,7 +32,7 @@ const (
 )
 
 type Config struct {
-	BinaryPath      string
+	PiBinary        string
 	ScoutExtension  string
 	OllamaExtension string
 }

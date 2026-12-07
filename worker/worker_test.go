@@ -246,7 +246,7 @@ func TestScoutArgvAndProviderExtension(t *testing.T) {
 		}
 		return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"retry.go:4 ok"}]}}` + "\n" + `{"type":"tool_execution_end","toolName":"scout_read","result":{"content":[{"type":"text","text":"retry.go:4: x"}]}}`), nil
 	}
-	cfg := worker.Config{BinaryPath: "/opt/pi", ScoutExtension: "/ext/scout.ts", OllamaExtension: "/ext/ollama.ts"}
+	cfg := worker.Config{PiBinary: "/opt/pi", ScoutExtension: "/ext/scout.ts", OllamaExtension: "/ext/ollama.ts"}
 	result, err := worker.RunScout(context.Background(), runner, cfg, agentDir, "ollama-cloud/mimo-v2.6-flash", "task", "/repo", "", nil)
 	must(t, err)
 	if result.Code != 0 || result.Stdout != "retry.go:4 ok" {

@@ -211,9 +211,9 @@ const (
 	scoutMaxBuffer = 4 * 1024 * 1024
 )
 
-func (c Config) binary() string {
-	if c.BinaryPath != "" {
-		return c.BinaryPath
+func (c Config) piBinary() string {
+	if c.PiBinary != "" {
+		return c.PiBinary
 	}
 	return "pi"
 }
@@ -288,7 +288,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, agentDir, model, t
 	if feed != nil {
 		onLine = JSONLines(PiEventLines, feed)
 	}
-	result, err := runner.Run(ctx, cfg.binary(), args, RunOpts{Cwd: strings.TrimSpace(git.Stdout), Timeout: scoutTimeout, MaxBuffer: scoutMaxBuffer}, onLine)
+	result, err := runner.Run(ctx, cfg.piBinary(), args, RunOpts{Cwd: strings.TrimSpace(git.Stdout), Timeout: scoutTimeout, MaxBuffer: scoutMaxBuffer}, onLine)
 	if err != nil {
 		return Result{}, err
 	}

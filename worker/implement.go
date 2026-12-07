@@ -124,7 +124,7 @@ func runPiImplementer(ctx context.Context, runner Runner, cfg Config, agentDir, 
 	if feed != nil {
 		onLine = JSONLines(PiEventLines, feed)
 	}
-	result, err := runner.Run(ctx, cfg.binary(), args, RunOpts{Cwd: cwd, Timeout: implementerPiTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
+	result, err := runner.Run(ctx, cfg.piBinary(), args, RunOpts{Cwd: cwd, Timeout: implementerPiTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
 	if err != nil {
 		return ImplementResult{}, err
 	}
