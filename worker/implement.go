@@ -197,6 +197,12 @@ func (w *ImplementWorker) skipSet() map[string]bool {
 	return out
 }
 
+func (w *ImplementWorker) ClearSkipped() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.skipped = map[string]bool{}
+}
+
 func (w *ImplementWorker) skipProvider(provider string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

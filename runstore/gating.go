@@ -22,7 +22,7 @@ type EntryReader interface {
 
 func (s Store) StageReadProblem(cwd string, marker ports.Marker, input string) string {
 	raw := strings.TrimPrefix(input, "@")
-	candidate := resolveInput(cwd, raw)
+	candidate := ResolveInput(cwd, raw)
 	resolved, err := filepath.EvalSymlinks(candidate)
 	if err != nil {
 		return ErrReadNotExist
@@ -72,7 +72,7 @@ func (s Store) insideProject(id, resolved string) bool {
 	return slashed != "" && slashed != ".git" && !strings.HasPrefix(slashed, ".git/")
 }
 
-func resolveInput(cwd, raw string) string {
+func ResolveInput(cwd, raw string) string {
 	if raw == "" {
 		return filepath.Clean(cwd)
 	}
