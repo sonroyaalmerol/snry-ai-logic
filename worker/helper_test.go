@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/ports/portstest"
@@ -249,6 +250,28 @@ func widgetLineCalls(e *env) [][]string {
 		}
 	}
 	return out
+}
+
+func distinctLogMtimes(t *testing.T, agentDir string) {
+	t.Helper()
+	dir := worker.LogDirectory(agentDir)
+	entries, err := os.ReadDir(dir)
+	must(t, err)
+	stamp := time.Now().Add(-time.Duration(len(entries)) * time.Second)
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".log") {
+			continue
+		}
+		must(t, os.Chtimes(filepath.Join(dir, entry.Name()), stamp, stamp))
+		stamp = stamp.Add(time.Second)
+	}
+}
+
+func nextMillisecond() {
+	start := time.Now().UnixMilli()
+	for time.Now().UnixMilli() == start {
+		time.Sleep(20 * time.Microsecond)
+	}
 }
 
 func lastWidgetLines(e *env) []string {

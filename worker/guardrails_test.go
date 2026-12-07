@@ -431,6 +431,7 @@ func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
 	}
 
 	e.set(func() { e.agyResponse = "No actionable findings." })
+	nextMillisecond()
 	widgetsBefore := len(e.fake.Widgets)
 	healthy, err := e.agy.Execute(ctx, standaloneParams(), nil)
 	must(t, err)
@@ -490,6 +491,7 @@ func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
 	}
 
 	e.resetPrompts()
+	distinctLogMtimes(t, e.agentDir)
 	must(t, e.agy.BrowseLogs(ctx))
 	prompts = e.promptLabels()
 	if len(prompts) == 0 || !strings.Contains(prompts[0][0], "Reviewer gemini-4-hydrogen-low") {
