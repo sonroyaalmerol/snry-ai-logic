@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -108,6 +109,20 @@ func TestServeInitAndDescribe(t *testing.T) {
 	}
 }
 
+func TestServeAnswersInitPipedBeforeEOF(t *testing.T) {
+	line, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": rpc.MethodInit, "params": rpc.InitParams{AgentDir: t.TempDir()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := binCmd(build(t), "", cmdServe)
+	cmd.Stdin = bytes.NewReader(append(line, '\n'))
+	got := runProc(t, cmd)
+	want := fmt.Sprintf("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocol\":%d,\"version\":%q}}\n", rpc.Protocol, version)
+	if got.Code != exitOK || got.Stdout != want || got.Stderr != "" {
+		t.Fatalf("snry-mwp serve = %+v, want exit %d, stdout %q and no stderr", got, exitOK, want)
+	}
+}
+
 func TestScout(t *testing.T) {
 	bin := build(t)
 	repo := initRepo(t)
@@ -149,11 +164,15 @@ func build(t *testing.T) string {
 	return bin
 }
 
-func runBin(t *testing.T, bin, dir string, args ...string) output {
-	t.Helper()
+func binCmd(bin, dir string, args ...string) *exec.Cmd {
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+	return cmd
+}
+
+func runProc(t *testing.T, cmd *exec.Cmd) output {
+	t.Helper()
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -161,11 +180,16 @@ func runBin(t *testing.T, bin, dir string, args ...string) output {
 	if err := cmd.Run(); err != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(err, &exitErr) {
-			t.Fatalf("snry-mwp %v: %v", args, err)
+			t.Fatalf("snry-mwp %v: %v", cmd.Args[1:], err)
 		}
 		code = exitErr.ExitCode()
 	}
 	return output{Stdout: stdout.String(), Stderr: stderr.String(), Code: code}
+}
+
+func runBin(t *testing.T, bin, dir string, args ...string) output {
+	t.Helper()
+	return runProc(t, binCmd(bin, dir, args...))
 }
 
 func startServe(t *testing.T, bin string) *serveProc {

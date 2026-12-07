@@ -72,6 +72,7 @@ type Conn struct {
 	closed   <-chan struct{}
 	writeMu  sync.Mutex
 	handler  Handler
+	handlers sync.WaitGroup
 	mu       sync.Mutex
 	nextID   uint64
 	out      map[uint64]*pending
@@ -188,6 +189,7 @@ func (c *Conn) Serve(ctx context.Context) error {
 	select {
 	case err := <-finished:
 		c.Close()
+		c.handlers.Wait()
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
@@ -324,7 +326,9 @@ func (c *Conn) notify(method string, params json.RawMessage) {
 	if handler == nil {
 		return
 	}
+	c.handlers.Add(1)
 	go func() {
+		defer c.handlers.Done()
 		_, _ = handler(c.lifetime, method, params)
 	}()
 }
@@ -336,7 +340,9 @@ func (c *Conn) invoke(id json.RawMessage, method string, params json.RawMessage)
 	c.in[key] = cancel
 	handler := c.handler
 	c.mu.Unlock()
+	c.handlers.Add(1)
 	go func() {
+		defer c.handlers.Done()
 		defer func() {
 			cancel()
 			c.mu.Lock()

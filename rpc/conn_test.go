@@ -520,6 +520,109 @@ func TestConnServeReturnsNilOnEOF(t *testing.T) {
 	}
 }
 
+func TestConnServeDrainsInboundHandlersAfterEOF(t *testing.T) {
+	out := &lockedBuffer{}
+	inR, inW := io.Pipe()
+	conn := rpc.NewConn(inR, out)
+	t.Cleanup(func() {
+		_ = inW.Close()
+		conn.Close()
+	})
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	conn.SetHandler(func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+		started <- struct{}{}
+		<-release
+		return "late " + method, nil
+	})
+	done := make(chan error, 1)
+	go func() { done <- conn.Serve(context.Background()) }()
+	_, err := io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"init","params":{}}`+"\n"+`{"jsonrpc":"2.0","method":"tool.update","params":{"text":"x"}}`+"\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("inbound handlers never started")
+		}
+	}
+	if err := inW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+		t.Fatal("serve returned at EOF while inbound handlers were still running")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if lines := out.lines(); len(lines) != 0 {
+		t.Fatalf("handlers must still be running at EOF, got %q", lines)
+	}
+	close(release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve did not return after the inbound handlers finished")
+	}
+	lines := out.lines()
+	if len(lines) != 1 {
+		t.Fatalf("lines = %q, want only the request response", lines)
+	}
+	msg := parse(t, lines[0])
+	if string(msg.ID) != "1" || msg.Error != nil || string(msg.Result) != `"late init"` {
+		t.Fatalf("response = %+v", msg)
+	}
+}
+
+func TestConnServeBoundsInboundHandlersAtEOF(t *testing.T) {
+	out := &lockedBuffer{}
+	inR, inW := io.Pipe()
+	conn := rpc.NewConn(inR, out)
+	t.Cleanup(func() {
+		_ = inW.Close()
+		conn.Close()
+	})
+	started := make(chan struct{})
+	conn.SetHandler(func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	})
+	done := make(chan error, 1)
+	go func() { done <- conn.Serve(context.Background()) }()
+	if _, err := io.WriteString(inW, `{"jsonrpc":"2.0","id":"slow","method":"tool.execute","params":{}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("inbound handler never started")
+	}
+	if err := inW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a handler that observes its context must bound the drain")
+	}
+	lines := out.lines()
+	if len(lines) != 1 {
+		t.Fatalf("lines = %q", lines)
+	}
+	msg := parse(t, lines[0])
+	if string(msg.ID) != `"slow"` || msg.Error == nil || msg.Error.Code != rpc.CodeCancelled || msg.Error.Message != rpc.CancelledMessage {
+		t.Fatalf("response = %+v", msg)
+	}
+}
+
 func TestConnServeHonoursContext(t *testing.T) {
 	inR, inW := io.Pipe()
 	t.Cleanup(func() { _ = inW.Close() })
