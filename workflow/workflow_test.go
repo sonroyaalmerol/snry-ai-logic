@@ -180,6 +180,12 @@ func TestGuardrails_ShouldStartWorkflow(t *testing.T) {
 	}
 }
 
+func TestHandoffByteCap(t *testing.T) {
+	if HandoffBytes != 16384 {
+		t.Fatalf("HandoffBytes = %d, want 16384", HandoffBytes)
+	}
+}
+
 func TestStatusAndNudgeTexts(t *testing.T) {
 	if got := StatusStage("run-abc123", StageResearch); got != "MWP run-abc123: Research" {
 		t.Fatalf("StatusStage = %q", got)
