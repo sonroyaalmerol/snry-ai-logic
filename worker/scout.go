@@ -1,0 +1,354 @@
+package worker
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var (
+	sourcePathRe = regexp.MustCompile(`^[\w./+@ -]+$`)
+	secretPartRe = regexp.MustCompile(`(?i)^(?:node_modules|vendor|secrets?|credentials?|private[-_]?keys?)(?:[._-]|$)`)
+	citationRe   = regexp.MustCompile(`([\w./+@-]+\.[\w]+):(\d+)(?:-(\d+))?`)
+	hunkStartRe  = regexp.MustCompile(` \+(\d+)(?:,\d+)? @@`)
+	headLineRe   = regexp.MustCompile(`^HEAD:([^:]+):(\d+):`)
+	evidenceRe   = regexp.MustCompile(`(?m)^([^:\n]+:\d+):`)
+)
+
+var (
+	sourceExtensions = map[string]bool{
+		".c": true, ".cc": true, ".cjs": true, ".cpp": true, ".cs": true, ".css": true, ".go": true, ".h": true,
+		".hpp": true, ".html": true, ".java": true, ".js": true, ".jsx": true, ".kt": true, ".md": true, ".mjs": true,
+		".php": true, ".proto": true, ".py": true, ".rb": true, ".rs": true, ".sh": true, ".sql": true, ".svelte": true,
+		".swift": true, ".templ": true, ".ts": true, ".tsx": true, ".vue": true,
+	}
+	sourceNames = map[string]bool{"Dockerfile": true, "Makefile": true, "go.mod": true}
+)
+
+func SourcePath(path string) bool {
+	if !sourcePathRe.MatchString(path) {
+		return false
+	}
+	parts := strings.Split(path, "/")
+	for _, part := range parts {
+		if part == "" || strings.HasPrefix(part, ".") || secretPartRe.MatchString(part) {
+			return false
+		}
+	}
+	return sourceExtensions[jsExtname(path)] || sourceNames[parts[len(parts)-1]]
+}
+
+func jsExtname(path string) string {
+	base := path[strings.LastIndexByte(path, '/')+1:]
+	idx := strings.LastIndexByte(base, '.')
+	if idx <= 0 {
+		return ""
+	}
+	return base[idx:]
+}
+
+func VerifyCitations(text string, evidence map[string]bool) string {
+	return citationRe.ReplaceAllStringFunc(text, func(citation string) string {
+		groups := citationRe.FindStringSubmatch(citation)
+		path, start, end := groups[1], groups[2], groups[3]
+		if !evidence[path+":"+start] {
+			return path + " (line unverified)"
+		}
+		if end != "" && !evidence[path+":"+end] {
+			return path + ":" + start
+		}
+		return citation
+	})
+}
+
+func DiffCitations(diff string) map[string]bool {
+	evidence := map[string]bool{}
+	path := ""
+	number := 0
+	for _, line := range strings.Split(diff, "\n") {
+		switch {
+		case strings.HasPrefix(line, "diff --git "):
+			path = ""
+			number = 0
+		case number == 0 && strings.HasPrefix(line, "+++ b/"):
+			path = strings.TrimRight(line[6:], whitespaceChars)
+		case strings.HasPrefix(line, "@@ "):
+			number = hunkStart(line)
+		case path != "" && number > 0 && (strings.HasPrefix(line, "+") || strings.HasPrefix(line, " ")):
+			evidence[fmt.Sprintf("%s:%d", path, number)] = true
+			number++
+		}
+	}
+	return evidence
+}
+
+const whitespaceChars = " \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+func hunkStart(line string) int {
+	groups := hunkStartRe.FindStringSubmatch(line)
+	if groups == nil {
+		return 0
+	}
+	n, err := strconv.Atoi(groups[1])
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+func scoutOpts(cwd string) RunOpts {
+	return RunOpts{Cwd: cwd, Timeout: 5 * time.Second, MaxBuffer: 1024 * 1024}
+}
+
+func ScoutFiles(ctx context.Context, runner Runner, cwd, query string) (string, error) {
+	result, err := runner.Run(ctx, "git", []string{"ls-tree", "-rz", "--name-only", "HEAD"}, scoutOpts(cwd), nil)
+	if err != nil {
+		return "", err
+	}
+	if result.Code != 0 {
+		return "", errors.New(ErrScoutListPaths)
+	}
+	var paths []string
+	for _, path := range strings.Split(result.Stdout, "\x00") {
+		if SourcePath(path) && strings.Contains(path, query) {
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) > 80 {
+		paths = paths[:80]
+	}
+	joined := strings.Join(paths, "\n")
+	if joined == "" {
+		return NoMatchingPaths, nil
+	}
+	return joined, nil
+}
+
+func ScoutSearch(ctx context.Context, runner Runner, cwd, query, path string) (string, error) {
+	if path != "" {
+		for _, part := range strings.Split(path, "/") {
+			if part == "" || strings.HasPrefix(part, ".") {
+				return "", errors.New(ErrScoutScope)
+			}
+		}
+	}
+	scope := ":(top)"
+	if path != "" {
+		scope = ":(top,literal)" + path
+	}
+	args := []string{"--no-pager", "grep", "--full-name", "--no-color", "-nIF", "-m", "8", "-e", query, "HEAD", "--", scope}
+	result, err := runner.Run(ctx, "git", args, scoutOpts(cwd), nil)
+	if err != nil {
+		return "", err
+	}
+	if result.Code != 0 && result.Code != 1 {
+		return "", errors.New(ErrScoutSearch)
+	}
+	var matches []string
+	for _, line := range strings.Split(result.Stdout, "\n") {
+		groups := headLineRe.FindStringSubmatch(line)
+		if groups == nil || !SourcePath(groups[1]) {
+			continue
+		}
+		matches = append(matches, sliceRunes(line, 5, 525))
+	}
+	if len(matches) > 40 {
+		matches = matches[:40]
+	}
+	content := TruncateHead(strings.Join(matches, "\n"), 8192).Content
+	if content == "" {
+		return NoMatchingLines, nil
+	}
+	return content, nil
+}
+
+func ScoutRead(ctx context.Context, runner Runner, cwd, path string, line, limit int) (string, error) {
+	if line <= 0 {
+		line = 1
+	}
+	if limit <= 0 {
+		limit = 60
+	}
+	if !SourcePath(path) {
+		return "", errors.New(ErrScoutReadPath)
+	}
+	result, err := runner.Run(ctx, "git", []string{"--no-pager", "show", "--no-textconv", "HEAD:" + path}, scoutOpts(cwd), nil)
+	if err != nil {
+		return "", err
+	}
+	if result.Code != 0 || strings.Contains(result.Stdout, "\x00") {
+		return "", errors.New(ErrScoutReadFile)
+	}
+	lines := strings.Split(result.Stdout, "\n")
+	start := line - 1
+	end := start + limit
+	if start > len(lines) {
+		start = len(lines)
+	}
+	if end > len(lines) {
+		end = len(lines)
+	}
+	excerpt := make([]string, 0, end-start)
+	for i, text := range lines[start:end] {
+		excerpt = append(excerpt, fmt.Sprintf("%s:%d: %s", path, line+i, text))
+	}
+	content := TruncateHead(strings.Join(excerpt, "\n"), 8192).Content
+	if content == "" {
+		return NoLinesInRange, nil
+	}
+	return content, nil
+}
+
+const (
+	scoutTimeout   = 90 * time.Second
+	scoutMaxBuffer = 4 * 1024 * 1024
+)
+
+func (c Config) binary() string {
+	if c.BinaryPath != "" {
+		return c.BinaryPath
+	}
+	return "pi"
+}
+
+func (c Config) scoutExtension(agentDir string) string {
+	if c.ScoutExtension != "" {
+		return c.ScoutExtension
+	}
+	return filepath.Join(agentDir, "extensions", "agy-worker", "scout.ts")
+}
+
+func (c Config) ollamaExtension(agentDir string) string {
+	if c.OllamaExtension != "" {
+		return c.OllamaExtension
+	}
+	return filepath.Join(agentDir, "git", "github.com", "fgrehm", "pi-ollama-cloud", "index.ts")
+}
+
+func providerExtension(model, extension string) []string {
+	if strings.HasPrefix(model, "ollama-cloud/") {
+		return []string{"--extension", extension}
+	}
+	return nil
+}
+
+func writePiConfig(config, agentDir, settings string) error {
+	if err := writeFile0600(filepath.Join(config, "settings.json"), []byte(settings)); err != nil {
+		return err
+	}
+	return os.Symlink(filepath.Join(agentDir, "auth.json"), filepath.Join(config, "auth.json"))
+}
+
+func writeFile0600(path string, data []byte) error {
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, writeErr := file.Write(data)
+	closeErr := file.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	return closeErr
+}
+
+func RunScout(ctx context.Context, runner Runner, cfg Config, agentDir, model, task, cwd, diff string, feed *Feed) (Result, error) {
+	git, err := runner.Run(ctx, "git", []string{"rev-parse", "--show-toplevel"}, RunOpts{Cwd: cwd, Timeout: 5 * time.Second, MaxBuffer: 4096}, nil)
+	if err != nil {
+		return Result{}, err
+	}
+	if git.Code != 0 || strings.TrimSpace(git.Stdout) == "" {
+		return Result{}, errors.New(ErrDiscoveryNeedsGit)
+	}
+	config, err := os.MkdirTemp("", ScoutConfigPrefix)
+	if err != nil {
+		return Result{}, err
+	}
+	defer os.RemoveAll(config)
+	if err := writePiConfig(config, agentDir, ScoutSettingsJSON); err != nil {
+		return Result{}, err
+	}
+	args := []string{"--agent-dir", config, "--no-approve", "--no-extensions"}
+	args = append(args, providerExtension(model, cfg.ollamaExtension(agentDir))...)
+	args = append(args,
+		"--extension", cfg.scoutExtension(agentDir),
+		"--no-mcp", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session",
+		"--tools", ScoutTools, "--model", model, "--thinking", "low",
+		"--system-prompt", ScoutSystemPrompt,
+		"--mode", "json", "--print", task,
+	)
+	var onLine func(string)
+	if feed != nil {
+		onLine = JSONLines(PiEventLines, feed)
+	}
+	result, err := runner.Run(ctx, cfg.binary(), args, RunOpts{Cwd: strings.TrimSpace(git.Stdout), Timeout: scoutTimeout, MaxBuffer: scoutMaxBuffer}, onLine)
+	if err != nil {
+		return Result{}, err
+	}
+	if result.Killed || result.Truncated {
+		result.Stdout = ""
+		result.Stderr = ""
+		return result, nil
+	}
+	var message map[string]any
+	evidence := map[string]bool{}
+	if diff != "" {
+		evidence = DiffCitations(diff)
+	}
+	for _, line := range strings.Split(result.Stdout, "\n") {
+		if !strings.HasPrefix(line, "{") {
+			continue
+		}
+		var event map[string]any
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			continue
+		}
+		if event["type"] == "message_end" {
+			if candidate, ok := event["message"].(map[string]any); ok && candidate["role"] == "assistant" {
+				message = candidate
+			}
+		}
+		isError, _ := event["isError"].(bool)
+		toolName := str(event["toolName"])
+		if event["type"] == "tool_execution_end" && !isError && (toolName == "scout_search" || toolName == "scout_read") {
+			toolResult, _ := event["result"].(map[string]any)
+			blocks, _ := toolResult["content"].([]any)
+			for _, raw := range blocks {
+				block, _ := raw.(map[string]any)
+				if block["type"] != "text" {
+					continue
+				}
+				text, _ := block["text"].(string)
+				for _, groups := range evidenceRe.FindAllStringSubmatch(text, -1) {
+					evidence[groups[1]] = true
+				}
+			}
+		}
+	}
+	valid := result.Code == 0 && message != nil && message["stopReason"] == "stop"
+	if valid {
+		result.Stdout = VerifyCitations(strings.Join(textBlocks(message["content"]), "\n"), evidence)
+		result.Stderr = ""
+		return result, nil
+	}
+	if result.Code == 0 {
+		result.Code = 1
+	}
+	result.Stdout = ""
+	diagnostic := str(message["errorMessage"])
+	if diagnostic == "" {
+		diagnostic = result.Stderr
+	}
+	if diagnostic == "" {
+		diagnostic = ErrScoutIncomplete
+	}
+	result.Stderr = diagnostic
+	return result, nil
+}

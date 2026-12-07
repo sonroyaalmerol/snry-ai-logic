@@ -1,0 +1,215 @@
+package worker
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os/exec"
+	"sync"
+	"syscall"
+	"time"
+	"unicode/utf8"
+)
+
+const (
+	execChunkSize   = 64 * 1024
+	stderrTailBytes = 16384
+	forceKillDelay  = 3 * time.Second
+)
+
+type RunOpts struct {
+	Cwd       string
+	Timeout   time.Duration
+	MaxBuffer int
+}
+
+type Result struct {
+	Stdout    string
+	Stderr    string
+	Code      int
+	Killed    bool
+	Truncated bool
+}
+
+type Runner interface {
+	Run(ctx context.Context, name string, args []string, opts RunOpts, onLine func(string)) (Result, error)
+}
+
+type ExecRunner struct {
+	Env []string
+}
+
+func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts RunOpts, onLine func(string)) (Result, error) {
+	if onLine == nil {
+		onLine = func(string) {}
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	if opts.Timeout > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, opts.Timeout)
+	}
+	defer cancel()
+
+	cmd := exec.Command(name, args...)
+	cmd.Dir = opts.Cwd
+	if r.Env != nil {
+		cmd.Env = r.Env
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return Result{Stderr: err.Error(), Code: 1}, nil
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return Result{Stderr: err.Error(), Code: 1}, nil
+	}
+	if err := cmd.Start(); err != nil {
+		return Result{Stderr: err.Error(), Code: 1}, nil
+	}
+
+	state := &streamState{maxBuffer: opts.MaxBuffer}
+	var readers sync.WaitGroup
+	readers.Add(2)
+	go func() {
+		defer readers.Done()
+		pumpLines(stdout, state, onLine)
+	}()
+	go func() {
+		defer readers.Done()
+		pumpTail(stderr, state)
+	}()
+
+	reaped := make(chan struct{})
+	go func() {
+		select {
+		case <-runCtx.Done():
+			state.markKilled()
+			_ = cmd.Process.Signal(syscall.SIGTERM)
+			select {
+			case <-reaped:
+			case <-time.After(forceKillDelay):
+				_ = cmd.Process.Kill()
+			}
+		case <-reaped:
+		}
+	}()
+
+	readers.Wait()
+	waitErr := cmd.Wait()
+	close(reaped)
+
+	res := Result{
+		Stdout:    state.stdoutText(),
+		Stderr:    state.stderrText(),
+		Killed:    state.killed || runCtx.Err() != nil,
+		Truncated: state.truncated,
+	}
+	if waitErr != nil {
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			res.Code = exitErr.ExitCode()
+		} else {
+			res.Code = 1
+			if res.Stderr == "" {
+				res.Stderr = waitErr.Error()
+			}
+		}
+		if res.Code < 0 {
+			res.Code = 1
+		}
+	}
+	return res, nil
+}
+
+type streamState struct {
+	mu        sync.Mutex
+	maxBuffer int
+	stdout    []byte
+	stderr    []byte
+	killed    bool
+	truncated bool
+}
+
+func (s *streamState) accept(chunk []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.maxBuffer > 0 && len(s.stdout)+len(chunk) > s.maxBuffer {
+		s.truncated = true
+		return
+	}
+	s.stdout = append(s.stdout, chunk...)
+}
+
+func (s *streamState) acceptErr(chunk []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stderr = append(s.stderr, chunk...)
+	if len(s.stderr) <= stderrTailBytes {
+		return
+	}
+	s.stderr = s.stderr[len(s.stderr)-stderrTailBytes:]
+	for len(s.stderr) > 0 && !utf8.RuneStart(s.stderr[0]) {
+		s.stderr = s.stderr[1:]
+	}
+}
+
+func (s *streamState) markKilled() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.killed = true
+}
+
+func (s *streamState) stdoutText() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return string(s.stdout)
+}
+
+func (s *streamState) stderrText() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return string(s.stderr)
+}
+
+func pumpLines(rd io.Reader, state *streamState, onLine func(string)) {
+	buf := make([]byte, execChunkSize)
+	var pending []byte
+	for {
+		n, err := rd.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			state.accept(chunk)
+			pending = append(pending, chunk...)
+			for {
+				idx := bytes.IndexByte(pending, '\n')
+				if idx < 0 {
+					break
+				}
+				line := pending[:idx]
+				pending = pending[idx+1:]
+				if len(line) > 0 {
+					onLine(string(line))
+				}
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if len(pending) > 0 {
+		onLine(string(pending))
+	}
+}
+
+func pumpTail(rd io.Reader, state *streamState) {
+	buf := make([]byte, execChunkSize)
+	for {
+		n, err := rd.Read(buf)
+		if n > 0 {
+			state.acceptErr(buf[:n])
+		}
+		if err != nil {
+			break
+		}
+	}
+}
