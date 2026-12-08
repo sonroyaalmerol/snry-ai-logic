@@ -10,6 +10,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -18,6 +19,7 @@ const (
 	CodeMethodNotFound = -32601
 	CodeInvalidParams  = -32602
 	CodeInternalError  = -32603
+	CodeCancelled      = -32800
 
 	LatestProtocolVersion = "2025-06-18"
 	MethodInitialize      = "initialize"
@@ -25,6 +27,9 @@ const (
 	MethodToolsList       = "tools/list"
 	MethodToolsCall       = "tools/call"
 	NotificationProgress  = "notifications/progress"
+	NotificationCancelled = "notifications/cancelled"
+
+	CancelledMessage = "request cancelled"
 
 	maxLineBytes = 16 << 20
 )
@@ -131,27 +136,45 @@ type progressCounter struct {
 	n     int
 }
 
+type pendingCall struct {
+	id        json.RawMessage
+	name      string
+	args      json.RawMessage
+	token     json.RawMessage
+	ctx       context.Context
+	cancel    context.CancelFunc
+	cancelled atomic.Bool
+}
+
 type server struct {
 	ctx     context.Context
 	w       io.Writer
 	writeMu sync.Mutex
 	handler Handler
 	info    ServerInfo
+
+	queueMu sync.Mutex
+	queue   []*pendingCall
+	running bool
+	calls   map[string]*pendingCall
+	wg      sync.WaitGroup
 }
 
 func Serve(ctx context.Context, r io.Reader, w io.Writer, h Handler, info ServerInfo) error {
-	s := &server{ctx: ctx, w: w, handler: h, info: info}
+	s := &server{ctx: ctx, w: w, handler: h, info: info, calls: map[string]*pendingCall{}}
 	finished := make(chan error, 1)
 	go func() { finished <- s.read(r) }()
+	var err error
 	select {
-	case err := <-finished:
+	case err = <-finished:
 		if errors.Is(err, io.EOF) {
-			return nil
+			err = nil
 		}
-		return err
 	case <-ctx.Done():
-		return ctx.Err()
+		err = ctx.Err()
 	}
+	s.wg.Wait()
+	return err
 }
 
 func (s *server) read(r io.Reader) error {
@@ -186,9 +209,30 @@ func (s *server) line(raw []byte) {
 		return
 	}
 	if isNull(msg.ID) {
+		s.notification(&msg)
 		return
 	}
 	s.invoke(&msg)
+}
+
+func (s *server) notification(msg *message) {
+	if msg.Method != NotificationCancelled {
+		return
+	}
+	var p struct {
+		RequestID json.RawMessage `json:"requestId"`
+	}
+	if err := json.Unmarshal(msg.Params, &p); err != nil || isNull(p.RequestID) {
+		return
+	}
+	s.queueMu.Lock()
+	call := s.calls[idKey(p.RequestID)]
+	s.queueMu.Unlock()
+	if call == nil {
+		return
+	}
+	call.cancelled.Store(true)
+	call.cancel()
 }
 
 func (s *server) invoke(msg *message) {
@@ -202,19 +246,23 @@ func (s *server) invoke(msg *message) {
 	case MethodToolsList:
 		result, err = s.toolsList()
 	case MethodToolsCall:
-		result, err = s.toolsCall(msg.Params)
+		call, cerr := newCall(msg.ID, msg.Params)
+		if cerr != nil {
+			_ = s.write(s.errorReply(msg.ID, cerr))
+			return
+		}
+		s.enqueue(call)
+		return
 	case "":
 		err = &Error{Code: CodeInvalidRequest, Message: "invalid request: missing method"}
 	default:
 		err = &Error{Code: CodeMethodNotFound, Message: "unknown method " + msg.Method}
 	}
-	resp := response{JSONRPC: "2.0", ID: msg.ID}
 	if err != nil {
-		resp.Error = err
-	} else {
-		resp.Result = result
+		_ = s.write(s.errorReply(msg.ID, err))
+		return
 	}
-	_ = s.write(resp)
+	_ = s.write(response{JSONRPC: "2.0", ID: msg.ID, Result: result})
 }
 
 func (s *server) initialize(params json.RawMessage) (json.RawMessage, *Error) {
@@ -243,7 +291,7 @@ func (s *server) toolsList() (json.RawMessage, *Error) {
 	return marshal(toolsListResult{Tools: tools})
 }
 
-func (s *server) toolsCall(params json.RawMessage) (json.RawMessage, *Error) {
+func newCall(id, params json.RawMessage) (*pendingCall, *Error) {
 	var p callParams
 	if len(bytes.TrimSpace(params)) > 0 {
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -260,17 +308,93 @@ func (s *server) toolsCall(params json.RawMessage) (json.RawMessage, *Error) {
 	if args[0] != '{' {
 		return nil, &Error{Code: CodeInvalidParams, Message: "invalid params: arguments must be an object"}
 	}
-	token := bytes.TrimSpace(p.Meta.ProgressToken)
+	return &pendingCall{id: id, name: p.Name, args: args, token: bytes.TrimSpace(p.Meta.ProgressToken)}, nil
+}
+
+func (s *server) enqueue(call *pendingCall) {
+	call.ctx, call.cancel = context.WithCancel(s.ctx)
+	key := idKey(call.id)
+	s.queueMu.Lock()
+	s.calls[key] = call
+	s.queue = append(s.queue, call)
+	if !s.running {
+		s.running = true
+		s.wg.Add(1)
+		go s.drain()
+	}
+	s.queueMu.Unlock()
+}
+
+func (s *server) drain() {
+	defer s.wg.Done()
+	for {
+		s.queueMu.Lock()
+		if len(s.queue) == 0 {
+			s.running = false
+			s.queueMu.Unlock()
+			return
+		}
+		call := s.queue[0]
+		s.queue[0] = nil
+		s.queue = s.queue[1:]
+		if len(s.queue) == 0 {
+			s.queue = nil
+		}
+		s.queueMu.Unlock()
+		s.finish(call, s.runCall(call))
+	}
+}
+
+func (s *server) runCall(call *pendingCall) *response {
+	if call.cancelled.Load() {
+		return s.cancelledReply(call.id)
+	}
 	progress := func(string) {}
-	if !isNull(token) {
-		counter := &progressCounter{s: s, token: token}
+	if !isNull(call.token) {
+		counter := &progressCounter{s: s, token: call.token}
 		progress = counter.send
 	}
-	res, err := s.handler.Call(s.ctx, p.Name, args, progress)
+	res, err := s.handler.Call(call.ctx, call.name, call.args, progress)
 	if err != nil {
-		return marshal(callResult{Content: []contentBlock{{Type: "text", Text: err.Error()}}, IsError: true})
+		if call.cancelled.Load() {
+			return s.cancelledReply(call.id)
+		}
+		result, _ := marshal(callResult{Content: []contentBlock{{Type: "text", Text: err.Error()}}, IsError: true})
+		return &response{JSONRPC: "2.0", ID: call.id, Result: result}
 	}
-	return marshal(callResult{Content: []contentBlock{{Type: "text", Text: res.Text}}, IsError: res.IsError})
+	result, _ := marshal(callResult{Content: []contentBlock{{Type: "text", Text: res.Text}}, IsError: res.IsError})
+	return &response{JSONRPC: "2.0", ID: call.id, Result: result}
+}
+
+func (s *server) finish(call *pendingCall, reply *response) {
+	_ = s.write(reply)
+	s.queueMu.Lock()
+	delete(s.calls, idKey(call.id))
+	s.queueMu.Unlock()
+	call.cancel()
+}
+
+func (s *server) errorReply(id json.RawMessage, err *Error) response {
+	return response{JSONRPC: "2.0", ID: id, Error: err}
+}
+
+func (s *server) cancelledReply(id json.RawMessage) *response {
+	return &response{JSONRPC: "2.0", ID: id, Error: &Error{Code: CodeCancelled, Message: CancelledMessage}}
+}
+
+func idKey(raw json.RawMessage) string {
+	trimmed := bytes.TrimSpace(raw)
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return string(trimmed)
+	}
+	canonical, err := json.Marshal(value)
+	if err != nil {
+		return string(trimmed)
+	}
+	return string(canonical)
 }
 
 func (c *progressCounter) send(message string) {

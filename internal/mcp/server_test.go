@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,17 +42,21 @@ type fakeHandler struct {
 	tools    []mcp.Tool
 	calls    []call
 	response func(c call, progress func(string)) (mcp.Result, error)
+	ctxFunc  func(ctx context.Context, c call, progress func(string)) (mcp.Result, error)
 }
 
 func (h *fakeHandler) Tools() []mcp.Tool {
 	return h.tools
 }
 
-func (h *fakeHandler) Call(_ context.Context, name string, args json.RawMessage, progress func(string)) (mcp.Result, error) {
+func (h *fakeHandler) Call(ctx context.Context, name string, args json.RawMessage, progress func(string)) (mcp.Result, error) {
 	h.mu.Lock()
 	c := call{Name: name, Args: string(args)}
 	h.calls = append(h.calls, c)
 	h.mu.Unlock()
+	if h.ctxFunc != nil {
+		return h.ctxFunc(ctx, c, progress)
+	}
 	if h.response == nil {
 		return mcp.Result{Text: "ok " + name}, nil
 	}
@@ -512,6 +518,256 @@ func TestServeEOFFailureAndLargeLines(t *testing.T) {
 	err = mcp.Serve(context.Background(), &failingReader{failure}, io.Discard, h, info)
 	if !errors.Is(err, failure) {
 		t.Fatalf("reader failure err = %v", err)
+	}
+}
+
+type pipeSession struct {
+	t     *testing.T
+	inr   *io.PipeReader
+	inw   *io.PipeWriter
+	outr  *io.PipeReader
+	outw  *io.PipeWriter
+	done  chan error
+	lines []reply
+}
+
+func startPipes(t *testing.T, h mcp.Handler) *pipeSession {
+	t.Helper()
+	p := &pipeSession{t: t, done: make(chan error, 1)}
+	p.inr, p.inw = io.Pipe()
+	p.outr, p.outw = io.Pipe()
+	t.Cleanup(func() {
+		p.inr.Close()
+		p.inw.Close()
+		p.outr.Close()
+		p.outw.Close()
+	})
+	go func() { p.done <- mcp.Serve(context.Background(), p.inr, p.outw, h, info) }()
+	return p
+}
+
+func (p *pipeSession) send(lines ...string) {
+	p.t.Helper()
+	for _, text := range lines {
+		if _, err := fmt.Fprintln(p.inw, text); err != nil {
+			p.t.Fatalf("write request: %v", err)
+		}
+	}
+}
+
+func (p *pipeSession) next() reply {
+	p.t.Helper()
+	text, err := bufio.NewReader(p.outr).ReadString('\n')
+	if err != nil {
+		p.t.Fatalf("read reply: %v", err)
+	}
+	list := replies(p.t, text)
+	if len(list) != 1 {
+		p.t.Fatalf("replies = %+v, want one", list)
+	}
+	p.lines = append(p.lines, list[0])
+	return list[0]
+}
+
+func (p *pipeSession) finish() error {
+	p.t.Helper()
+	if err := p.inw.Close(); err != nil {
+		p.t.Fatalf("close stdin: %v", err)
+	}
+	select {
+	case err := <-p.done:
+		return err
+	case <-time.After(10 * time.Second):
+		p.t.Fatal("Serve did not return")
+		return nil
+	}
+}
+
+func stillRunning(t *testing.T, done <-chan error) {
+	t.Helper()
+	select {
+	case err := <-done:
+		t.Fatalf("Serve returned early with %v while a call was in flight", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func TestPingAnsweredWhileCallIsBlocked(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	h := &fakeHandler{ctxFunc: func(_ context.Context, c call, _ func(string)) (mcp.Result, error) {
+		started <- struct{}{}
+		<-release
+		return mcp.Result{Text: "slow " + c.Name}, nil
+	}}
+	p := startPipes(t, h)
+	p.send(line(1, "tools/call", map[string]any{"name": "first"}), line(2, "ping", nil))
+	<-started
+	stillRunning(t, p.done)
+	if r := p.next(); string(r.ID) != "2" || string(r.Result) != "{}" || r.Error != nil || r.Method != "" {
+		t.Fatalf("first reply = %+v, want the ping reply for id 2 while the call is blocked", r)
+	}
+	close(release)
+	if r := p.next(); string(r.ID) != "1" || string(r.Result) != `{"content":[{"type":"text","text":"slow first"}]}` || r.Error != nil {
+		t.Fatalf("second reply = %+v, want the call result for id 1", r)
+	}
+	if err := p.finish(); err != nil {
+		t.Fatalf("Serve err = %v", err)
+	}
+	if calls := h.Calls(); len(calls) != 1 || calls[0].Name != "first" {
+		t.Fatalf("calls = %+v", calls)
+	}
+}
+
+func TestToolCallsRunOneAtATimeInOrder(t *testing.T) {
+	h := &fakeHandler{}
+	var active, peak atomic.Int32
+	var order []string
+	h.ctxFunc = func(_ context.Context, c call, _ func(string)) (mcp.Result, error) {
+		if n := active.Add(1); n > peak.Load() {
+			peak.Store(n)
+		}
+		time.Sleep(20 * time.Millisecond)
+		active.Add(-1)
+		h.mu.Lock()
+		order = append(order, c.Name)
+		h.mu.Unlock()
+		return mcp.Result{Text: c.Name}, nil
+	}
+	p := startPipes(t, h)
+	p.send(line(1, "tools/call", map[string]any{"name": "a"}), line(2, "tools/call", map[string]any{"name": "b"}), line(3, "tools/call", map[string]any{"name": "c"}))
+	for i, id := range []string{"1", "2", "3"} {
+		if r := p.next(); string(r.ID) != id || string(r.Result) != fmt.Sprintf(`{"content":[{"type":"text","text":"%c"}]}`, 'a'+i) {
+			t.Fatalf("reply %d = %+v", i, r)
+		}
+	}
+	if err := p.finish(); err != nil {
+		t.Fatalf("Serve err = %v", err)
+	}
+	if peak.Load() != 1 {
+		t.Fatalf("peak concurrency = %d, want 1", peak.Load())
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !slices.Equal(order, []string{"a", "b", "c"}) {
+		t.Fatalf("order = %q", order)
+	}
+}
+
+func TestServeWaitsForInFlightCallOnEOF(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	h := &fakeHandler{ctxFunc: func(_ context.Context, _ call, _ func(string)) (mcp.Result, error) {
+		started <- struct{}{}
+		<-release
+		return mcp.Result{Text: "finished after EOF"}, nil
+	}}
+	p := startPipes(t, h)
+	p.send(line(1, "tools/call", map[string]any{"name": "slow"}))
+	<-started
+	if err := p.inw.Close(); err != nil {
+		t.Fatalf("close stdin: %v", err)
+	}
+	stillRunning(t, p.done)
+	close(release)
+	if r := p.next(); string(r.ID) != "1" || string(r.Result) != `{"content":[{"type":"text","text":"finished after EOF"}]}` {
+		t.Fatalf("reply = %+v", r)
+	}
+	select {
+	case err := <-p.done:
+		if err != nil {
+			t.Fatalf("Serve err = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Serve did not return after the in-flight call finished")
+	}
+}
+
+func TestCancelledNotificationCancelsCallContext(t *testing.T) {
+	started := make(chan string, 2)
+	h := &fakeHandler{ctxFunc: func(ctx context.Context, c call, _ func(string)) (mcp.Result, error) {
+		started <- c.Name
+		<-ctx.Done()
+		return mcp.Result{}, ctx.Err()
+	}}
+	p := startPipes(t, h)
+	p.send(line(7, "tools/call", map[string]any{"name": "running"}))
+	if name := <-started; name != "running" {
+		t.Fatalf("started %q, want running", name)
+	}
+	p.send(
+		line("call-9", "tools/call", map[string]any{"name": "queued"}),
+		line(nil, "notifications/cancelled", map[string]any{"requestId": 404}),
+		line(nil, "notifications/cancelled", map[string]any{"requestId": "call-9"}),
+		line(nil, "notifications/cancelled", nil),
+	)
+	p.send(line(nil, "notifications/cancelled", map[string]any{"requestId": 7}))
+	expectError(t, p.next(), mcp.CodeCancelled, "request cancelled")
+	if r := p.lines[len(p.lines)-1]; string(r.ID) != "7" {
+		t.Fatalf("cancelled reply = %+v, want id 7", r)
+	}
+	expectError(t, p.next(), mcp.CodeCancelled, "request cancelled")
+	if r := p.lines[len(p.lines)-1]; string(r.ID) != `"call-9"` {
+		t.Fatalf("cancelled reply = %+v, want id call-9", r)
+	}
+	select {
+	case name := <-started:
+		t.Fatalf("a cancelled queued call must not run, got %q", name)
+	default:
+	}
+	if err := p.finish(); err != nil {
+		t.Fatalf("Serve err = %v", err)
+	}
+	if calls := h.Calls(); len(calls) != 1 || calls[0].Name != "running" {
+		t.Fatalf("calls = %+v", calls)
+	}
+}
+
+func TestCancelledCallKeepsHandlerResult(t *testing.T) {
+	started := make(chan struct{}, 1)
+	h := &fakeHandler{ctxFunc: func(ctx context.Context, _ call, _ func(string)) (mcp.Result, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return mcp.Result{Text: "partial", IsError: true}, nil
+	}}
+	p := startPipes(t, h)
+	p.send(line(1, "tools/call", map[string]any{"name": "slow"}))
+	<-started
+	p.send(line(nil, "notifications/cancelled", map[string]any{"requestId": 1}))
+	if r := p.next(); string(r.ID) != "1" || r.Error != nil || string(r.Result) != `{"content":[{"type":"text","text":"partial"}],"isError":true}` {
+		t.Fatalf("reply = %+v, want the handler result", r)
+	}
+	if err := p.finish(); err != nil {
+		t.Fatalf("Serve err = %v", err)
+	}
+}
+
+func TestProgressStillFlowsDuringBlockedCall(t *testing.T) {
+	progressed := make(chan string, 1)
+	release := make(chan struct{})
+	h := &fakeHandler{ctxFunc: func(_ context.Context, _ call, progress func(string)) (mcp.Result, error) {
+		progressed <- "working"
+		progress("working")
+		<-release
+		return mcp.Result{Text: "done"}, nil
+	}}
+	p := startPipes(t, h)
+	p.send(line(1, "tools/call", map[string]any{"name": "slow", "_meta": map[string]any{"progressToken": "tok"}}))
+	<-progressed
+	first := p.next()
+	if first.Method != "notifications/progress" || string(first.Params) != `{"progressToken":"tok","progress":1,"message":"working"}` {
+		t.Fatalf("first reply = %+v, want the progress notification", first)
+	}
+	p.send(line(2, "ping", nil))
+	if r := p.next(); string(r.ID) != "2" || string(r.Result) != "{}" {
+		t.Fatalf("second reply = %+v, want the ping reply", r)
+	}
+	close(release)
+	if r := p.next(); string(r.ID) != "1" || string(r.Result) != `{"content":[{"type":"text","text":"done"}]}` {
+		t.Fatalf("third reply = %+v", r)
+	}
+	if err := p.finish(); err != nil {
+		t.Fatalf("Serve err = %v", err)
 	}
 }
 
