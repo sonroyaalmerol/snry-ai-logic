@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/compaction"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
@@ -512,14 +511,14 @@ func TestServerBeforeCompact(t *testing.T) {
 	h := newHarness(t)
 	h.init()
 	h.fake.CompleteFn = func(_ context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {
-		if req.MaxTokens != compaction.MaxTokens || req.Reasoning != compaction.Reasoning || req.CacheRetention != compaction.CacheRetention || req.SessionID == "" || req.Model != (ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"}) {
+		if req.MaxTokens != engine.MaxTokens || req.Reasoning != engine.Reasoning || req.CacheRetention != engine.CacheRetention || req.SessionID == "" || req.Model != (ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"}) {
 			t.Errorf("complete request = %+v", req)
 		}
 		return ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "SUMMARY"}}, Usage: json.RawMessage(`{"totalTokens":5}`)}, nil
 	}
 	raw := callRaw(t, h.peer, h.ctx, rpc.MethodEventBeforeCompact, rpc.EventBeforeCompactParams{
 		Ctx:   "compact-1",
-		Event: compaction.Event{Reason: "manual", CustomInstructions: "focus", PreviousSummary: "earlier", Transcript: "transcript", ModifiedPaths: []string{"b.go", "a.go"}},
+		Event: engine.Event{Reason: "manual", CustomInstructions: "focus", PreviousSummary: "earlier", Transcript: "transcript", ModifiedPaths: []string{"b.go", "a.go"}},
 	})
 	if raw != `{"cancel":false,"summary":"SUMMARY\n\nModified paths tracked by Pi: a.go, b.go","modelId":"glm-5.3-flash","provider":"zai","usage":{"totalTokens":5}}` {
 		t.Fatalf("before_compact = %s", raw)
@@ -530,7 +529,7 @@ func TestServerBeforeCompact(t *testing.T) {
 	}
 	var req rpc.ModelsCompleteParams
 	must(t, json.Unmarshal(complete.Params, &req))
-	if req.Ctx != "compact-1" || req.SystemPrompt != compaction.SystemPrompt || len(req.Messages) != 1 || !strings.Contains(req.Messages[0].Content, compaction.UserContent("focus", "earlier", "transcript")) || req.Model.Key() != "zai/glm-5.3-flash" {
+	if req.Ctx != "compact-1" || req.SystemPrompt != engine.SystemPrompt || len(req.Messages) != 1 || !strings.Contains(req.Messages[0].Content, engine.UserContent("focus", "earlier", "transcript")) || req.Model.Key() != "zai/glm-5.3-flash" {
 		t.Fatalf("models.complete = %s", complete.Params)
 	}
 	for _, method := range []string{"env.agentDir", "env.now", "env.newId"} {
@@ -542,7 +541,7 @@ func TestServerBeforeCompact(t *testing.T) {
 	h.fake.AppendEntry(workflow.MarkerType, map[string]any{"id": "run-abc123", "stage": 1})
 	raw = callRaw(t, h.peer, h.ctx, rpc.MethodEventBeforeCompact, rpc.EventBeforeCompactParams{
 		Ctx:   "compact-2",
-		Event: compaction.Event{Reason: "threshold", Transcript: "transcript"},
+		Event: engine.Event{Reason: "threshold", Transcript: "transcript"},
 	})
 	if raw != `{"cancel":true}` {
 		t.Fatalf("threshold compaction inside a stage = %s", raw)

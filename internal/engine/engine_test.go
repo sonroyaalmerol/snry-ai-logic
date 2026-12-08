@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/compaction"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
@@ -86,7 +85,7 @@ func TestOnBeforeCompactOutsideStage(t *testing.T) {
 	e.fake.CompleteFn = func(_ context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {
 		return ports.CompleteResponse{StopReason: "error", ErrorMessage: "429 quota"}, nil
 	}
-	res := e.engine.OnBeforeCompact(e.ctx, compaction.Event{Reason: "overflow"})
+	res := e.engine.OnBeforeCompact(e.ctx, engine.Event{Reason: "overflow"})
 	if !res.Cancel {
 		t.Fatalf("a failed dedicated summary must cancel: %+v", res)
 	}

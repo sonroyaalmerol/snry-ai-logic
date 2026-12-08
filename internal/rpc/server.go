@@ -6,7 +6,6 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/compaction"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
@@ -61,7 +60,7 @@ type EventAgentSettledParams struct {
 
 type EventBeforeCompactParams struct {
 	Ctx string `json:"ctx"`
-	compaction.Event
+	engine.Event
 }
 
 type ToolExecuteParams struct {
