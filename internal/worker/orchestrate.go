@@ -29,6 +29,7 @@ const (
 )
 
 type Config struct {
+	PiAgentDir      string
 	PiBinary        string
 	ScoutExtension  string
 	OllamaExtension string

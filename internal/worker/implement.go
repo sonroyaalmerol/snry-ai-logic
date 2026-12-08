@@ -95,11 +95,12 @@ func runPiImplementer(ctx context.Context, runner Runner, cfg Config, agentDir, 
 		return ImplementResult{}, err
 	}
 	defer os.RemoveAll(config)
-	if err := writePiConfig(config, agentDir, ImplementerSettingsJSON); err != nil {
+	piDir := cfg.piAgentDir(agentDir)
+	if err := writePiConfig(config, piDir, ImplementerSettingsJSON); err != nil {
 		return ImplementResult{}, err
 	}
 	args := []string{"--agent-dir", config, "--no-approve", "--no-extensions"}
-	args = append(args, providerExtension(model, cfg.ollamaExtension(agentDir))...)
+	args = append(args, providerExtension(model, cfg.ollamaExtension(piDir))...)
 	args = append(args,
 		"--no-mcp", "--no-skills", "--no-prompt-templates", "--no-session",
 		"--tools", ImplementerTools, "--model", model, "--thinking", "medium",

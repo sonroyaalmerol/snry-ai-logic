@@ -218,6 +218,13 @@ func (c Config) piBinary() string {
 	return "pi"
 }
 
+func (c Config) piAgentDir(agentDir string) string {
+	if c.PiAgentDir != "" {
+		return c.PiAgentDir
+	}
+	return agentDir
+}
+
 func (c Config) scoutExtension(agentDir string) string {
 	if c.ScoutExtension != "" {
 		return c.ScoutExtension
@@ -272,13 +279,14 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, agentDir, model, t
 		return Result{}, err
 	}
 	defer os.RemoveAll(config)
-	if err := writePiConfig(config, agentDir, ScoutSettingsJSON); err != nil {
+	piDir := cfg.piAgentDir(agentDir)
+	if err := writePiConfig(config, piDir, ScoutSettingsJSON); err != nil {
 		return Result{}, err
 	}
 	args := []string{"--agent-dir", config, "--no-approve", "--no-extensions"}
-	args = append(args, providerExtension(model, cfg.ollamaExtension(agentDir))...)
+	args = append(args, providerExtension(model, cfg.ollamaExtension(piDir))...)
 	args = append(args,
-		"--extension", cfg.scoutExtension(agentDir),
+		"--extension", cfg.scoutExtension(piDir),
 		"--no-mcp", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session",
 		"--tools", ScoutTools, "--model", model, "--thinking", "low",
 		"--system-prompt", ScoutSystemPrompt,

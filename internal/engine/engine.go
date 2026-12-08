@@ -16,6 +16,7 @@ import (
 
 type Config struct {
 	AgentDir        string
+	PiAgentDir      string
 	PiBinary        string
 	ScoutExtension  string
 	OllamaExtension string
@@ -121,6 +122,7 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		Endpoints: cfg.Endpoints,
 		Store:     workflow.New(agentDir),
 		Config: worker.Config{
+			PiAgentDir:      cfg.PiAgentDir,
 			PiBinary:        cfg.PiBinary,
 			ScoutExtension:  cfg.ScoutExtension,
 			OllamaExtension: cfg.OllamaExtension,

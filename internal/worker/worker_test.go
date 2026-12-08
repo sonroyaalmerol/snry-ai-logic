@@ -305,6 +305,77 @@ func TestScoutArgvAndProviderExtension(t *testing.T) {
 	expectError(t, err, "MWP discovery requires a Git repository with committed source.")
 }
 
+func TestPiAgentDirOverride(t *testing.T) {
+	const scoutReply = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"scout ok"}]}}` + "\n"
+	const implementReply = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done."}]}}`
+	cases := []struct {
+		name string
+		cfg  func(piDir string) worker.Config
+		want string
+	}{
+		{"override", func(piDir string) worker.Config { return worker.Config{PiAgentDir: piDir} }, "pi"},
+		{"fallback", func(string) worker.Config { return worker.Config{} }, "agent"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			agentDir := t.TempDir()
+			piDir := t.TempDir()
+			for _, dir := range []string{agentDir, piDir} {
+				write(t, filepath.Join(dir, "auth.json"), "{}")
+			}
+			source := map[string]string{"pi": piDir, "agent": agentDir}[tc.want]
+			scoutExt := filepath.Join(source, "extensions", "agy-worker", "scout.ts")
+			ollamaExt := filepath.Join(source, "git", "github.com", "fgrehm", "pi-ollama-cloud", "index.ts")
+			authLink := filepath.Join(source, "auth.json")
+			cfg := tc.cfg(piDir)
+			runner := &workertest.Runner{}
+			runner.Handler = func(call workertest.Call) (worker.Result, error) {
+				if call.Name == "git" {
+					return workertest.OK("/repo\n"), nil
+				}
+				link, err := os.Readlink(filepath.Join(call.Args[1], "auth.json"))
+				if err != nil {
+					return worker.Result{}, err
+				}
+				if link != authLink {
+					return worker.Result{}, errors.New("auth link: " + link)
+				}
+				return workertest.OK(scoutReply), nil
+			}
+			result, err := worker.RunScout(context.Background(), runner, cfg, agentDir, "ollama-cloud/mimo-v2.6-flash", "task", "/repo", "", nil)
+			must(t, err)
+			if result.Code != 0 || result.Stdout != "scout ok" {
+				t.Fatalf("scout result = %+v", result)
+			}
+			call, _ := runner.Last()
+			idx := slices.Index(call.Args, "--extension")
+			if idx < 0 || call.Args[idx+1] != ollamaExt || call.Args[idx+3] != scoutExt {
+				t.Fatalf("scout argv = %q, want extensions %q and %q", call.Args, ollamaExt, scoutExt)
+			}
+			runner.Handler = func(call workertest.Call) (worker.Result, error) {
+				link, err := os.Readlink(filepath.Join(call.Args[1], "auth.json"))
+				if err != nil {
+					return worker.Result{}, err
+				}
+				if link != authLink {
+					return worker.Result{}, errors.New("auth link: " + link)
+				}
+				return workertest.OK(implementReply), nil
+			}
+			impl, err := worker.RunImplementer(context.Background(), runner, cfg, agentDir, "ollama-cloud/kimi-k2.7-code", "prompt", "/cwd", nil)
+			must(t, err)
+			if !impl.OK || impl.Text != "Done." {
+				t.Fatalf("implementer result = %+v", impl)
+			}
+			call, _ = runner.Last()
+			idx = slices.Index(call.Args, "--extension")
+			if idx < 0 || call.Args[idx+1] != ollamaExt || !slices.Contains(call.Args, "--no-extensions") {
+				t.Fatalf("implementer argv = %q, want extension %q", call.Args, ollamaExt)
+			}
+		})
+	}
+}
+
 func TestRunImplementerArgv(t *testing.T) {
 	agentDir := t.TempDir()
 	write(t, filepath.Join(agentDir, "auth.json"), "{}")
