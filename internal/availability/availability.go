@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/atomicfile"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 )
 
@@ -145,63 +146,80 @@ func ProviderOf(key string) string {
 	return provider
 }
 
-type inflightCheck struct {
-	done  chan struct{}
-	avail Availability
-	err   error
+type inflightReading struct {
+	done    chan struct{}
+	reading Reading
+	err     error
 }
 
-type providerCache struct {
+type Meter struct {
 	mu        sync.Mutex
-	entries   map[string]*inflightCheck
+	entries   map[string]*inflightReading
 	models    ports.Models
 	doer      Doer
 	endpoints Endpoints
+	gemini    func(context.Context) (Reading, error)
 }
 
-func (c *providerCache) probe(ctx context.Context, provider string, route Route) (Availability, error) {
-	c.mu.Lock()
-	if c.entries == nil {
-		c.entries = make(map[string]*inflightCheck)
+func NewMeter(models ports.Models, doer Doer, endpoints Endpoints, gemini func(context.Context) (Reading, error)) *Meter {
+	return &Meter{models: models, doer: doer, endpoints: endpoints, gemini: gemini}
+}
+
+func (m *Meter) Probe(ctx context.Context, provider string) (Reading, error) {
+	m.mu.Lock()
+	if m.entries == nil {
+		m.entries = make(map[string]*inflightReading)
 	}
-	if existing, ok := c.entries[provider]; ok {
-		c.mu.Unlock()
+	if existing, ok := m.entries[provider]; ok {
+		m.mu.Unlock()
 		select {
 		case <-existing.done:
-			return existing.avail, existing.err
+			return existing.reading, existing.err
 		case <-ctx.Done():
-			return Availability{}, ctx.Err()
+			return Reading{}, ctx.Err()
 		}
 	}
-	entry := &inflightCheck{done: make(chan struct{})}
-	c.entries[provider] = entry
-	c.mu.Unlock()
+	entry := &inflightReading{done: make(chan struct{})}
+	m.entries[provider] = entry
+	m.mu.Unlock()
 
-	avail, err := ScoutAvailability(ctx, c.models, c.doer, c.endpoints, route)
-	entry.avail = avail
+	reading, err := m.read(ctx, provider)
+	entry.reading = reading
 	entry.err = err
 	close(entry.done)
-	return avail, err
+	return reading, err
 }
 
-func Shared(check func(ctx context.Context) (Availability, error)) func(ctx context.Context) (Availability, error) {
-	var (
-		once  sync.Once
-		avail Availability
-		err   error
-	)
+func (m *Meter) read(ctx context.Context, provider string) (Reading, error) {
+	if provider == modelconfig.AntigravityProvider {
+		if m.gemini == nil {
+			return Reading{Availability: Availability{Status: StatusUnavailable, Detail: DetailQuotaCheckUnavailable}}, nil
+		}
+		return m.gemini(ctx)
+	}
+	route, ok := RouteForProvider(provider)
+	if !ok {
+		return Reading{Availability: Availability{Status: StatusReady, Detail: DetailQuotaUnmetered}}, nil
+	}
+	return ScoutReading(ctx, m.models, m.doer, m.endpoints, route)
+}
+
+func (m *Meter) Utilization(ctx context.Context, key string) (float64, bool) {
+	r, err := m.Probe(ctx, ProviderOf(key))
+	if err != nil || !r.HasUtil {
+		return 0, false
+	}
+	return r.Util, true
+}
+
+func (m *Meter) Antigravity() func(context.Context) (Availability, error) {
 	return func(ctx context.Context) (Availability, error) {
-		once.Do(func() { avail, err = check(ctx) })
-		return avail, err
+		r, err := m.Probe(ctx, modelconfig.AntigravityProvider)
+		return r.Availability, err
 	}
 }
 
-func ModelCandidates(models ports.Models, doer Doer, endpoints Endpoints, keys []string) []Candidate {
-	cache := &providerCache{
-		models:    models,
-		doer:      doer,
-		endpoints: endpoints,
-	}
+func (m *Meter) Candidates(keys []string) []Candidate {
 	seen := make(map[string]bool, len(keys))
 	var out []Candidate
 	for _, key := range keys {
@@ -216,14 +234,14 @@ func ModelCandidates(models ports.Models, doer Doer, endpoints Endpoints, keys [
 				if err := ctx.Err(); err != nil {
 					return Availability{}, err
 				}
-				if models == nil {
+				if m.models == nil {
 					return Availability{Status: StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}, nil
 				}
 				provider, id, _ := strings.Cut(k, "/")
-				if _, ok := models.Find(provider, id); !ok {
+				if _, ok := m.models.Find(provider, id); !ok {
 					return Availability{Status: StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}, nil
 				}
-				apiKey, err := models.APIKey(ctx, provider)
+				apiKey, err := m.models.APIKey(ctx, provider)
 				if err != nil {
 					if ctxErr := ctx.Err(); ctxErr != nil {
 						return Availability{}, ctxErr
@@ -233,15 +251,31 @@ func ModelCandidates(models ports.Models, doer Doer, endpoints Endpoints, keys [
 				if apiKey == "" {
 					return Availability{Status: StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}, nil
 				}
-				route, ok := RouteForProvider(provider)
-				if !ok {
+				if _, ok := RouteForProvider(provider); !ok {
 					return Availability{Status: StatusReady, Detail: DetailQuotaUnmetered}, nil
 				}
-				return cache.probe(ctx, provider, route)
+				r, err := m.Probe(ctx, provider)
+				return r.Availability, err
 			},
 		})
 	}
 	return out
+}
+
+func ModelCandidates(models ports.Models, doer Doer, endpoints Endpoints, keys []string) []Candidate {
+	return NewMeter(models, doer, endpoints, nil).Candidates(keys)
+}
+
+func Shared(check func(ctx context.Context) (Availability, error)) func(ctx context.Context) (Availability, error) {
+	var (
+		once  sync.Once
+		avail Availability
+		err   error
+	)
+	return func(ctx context.Context) (Availability, error) {
+		once.Do(func() { avail, err = check(ctx) })
+		return avail, err
+	}
 }
 
 func PrimaryCandidateKeys(available []string, original, current string, preferences []string) []string {

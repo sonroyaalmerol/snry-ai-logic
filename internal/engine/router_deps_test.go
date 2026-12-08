@@ -73,7 +73,7 @@ func TestEngineWiresTheRouterIntoTheWorkers(t *testing.T) {
 	scout, err := routed.Execute(e.ctx, worker.ToolAgyWorkerName, "call-3", json.RawMessage(`{"prompt":"Map the routed engine"}`), nil)
 	must(t, err)
 	notes, _ = scout.Details["router"].([]string)
-	if scout.IsError || scout.Details["model"] != "ollama-cloud/mimo-v2.6-flash" || len(notes) == 0 || !strings.HasPrefix(notes[0], "router[classifier]: ollama-cloud/mimo-v2.6-flash U=") {
+	if scout.IsError || scout.Details["model"] != "opencode-go/mimo-v2.6-flash" || len(notes) == 0 || !strings.HasPrefix(notes[0], "router[classifier]: opencode-go/mimo-v2.6-flash U=") {
 		t.Fatalf("routed discovery = %+v notes %q", scout, notes)
 	}
 	if deciderCalls != 1 {

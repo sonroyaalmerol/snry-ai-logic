@@ -36,6 +36,7 @@ type PickOptions struct {
 	Prompt string
 	Router func(ctx context.Context, stage, prompt string, keys []string) Decision
 	Demote map[string]bool
+	Meter  *availability.Meter
 }
 
 func PickImplementer(
@@ -88,12 +89,19 @@ func PickImplementerWith(
 			fallbackKeys = append(fallbackKeys, key)
 		}
 	}
+	var probed []availability.Candidate
+	geminiCheck := antigravityCheck(gemini)
+	if opts.Meter != nil {
+		geminiCheck = opts.Meter.Antigravity()
+		probed = opts.Meter.Candidates(fallbackKeys)
+	} else {
+		probed = availability.ModelCandidates(models, doer, endpoints, fallbackKeys)
+	}
 	byKey := make(map[string]availability.Candidate, len(fallbackKeys))
-	for _, candidate := range availability.ModelCandidates(models, doer, endpoints, fallbackKeys) {
+	for _, candidate := range probed {
 		byKey[candidate.Key] = candidate
 	}
 	candidates := make([]availability.Candidate, 0, len(order))
-	geminiCheck := antigravityCheck(gemini)
 	for _, key := range order {
 		if modelconfig.IsAntigravity(key) {
 			candidates = append(candidates, availability.Candidate{Key: key, Availability: geminiCheck})

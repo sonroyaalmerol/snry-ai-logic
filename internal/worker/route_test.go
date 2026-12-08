@@ -3,6 +3,7 @@ package worker_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,8 +47,12 @@ func snapshotFavouring(models map[string]map[string]float64) router.Snapshot {
 
 func (e *env) enableRouter(t *testing.T, snap router.Snapshot, mutate func(*modelconfig.Router)) {
 	t.Helper()
+	e.enableRouterConfig(t, snap, testPrefs(), mutate)
+}
+
+func (e *env) enableRouterConfig(t *testing.T, snap router.Snapshot, cfg modelconfig.Config, mutate func(*modelconfig.Router)) {
+	t.Helper()
 	must(t, router.WriteSnapshot(router.SnapshotPath(e.agentDir), snap))
-	cfg := testPrefs()
 	block := &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 	if mutate != nil {
 		mutate(block)
@@ -112,7 +117,7 @@ func TestRouter_ImplementWorkerPicksTheFavouredModel(t *testing.T) {
 		t.Fatalf("routed result = %+v", done)
 	}
 	notes := e.routerNotes(done)
-	if len(notes) != 2 || !strings.HasPrefix(notes[0], "router[prior]: ollama-cloud/kimi-k2.7-code U=1.00 | antigravity/gemini-4-carbon-medium U=0.75 | opencode-go/deepseek-v4.1-flash U=0.50") || notes[1] != "router: Pareto-dominated: antigravity/gemini-4-carbon-medium, opencode-go/deepseek-v4.1-flash" {
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "router[prior]: ollama-cloud/kimi-k2.7-code U=0.94 | antigravity/gemini-4-carbon-medium U=0.75 | opencode-go/deepseek-v4.1-flash U=0.60") {
 		t.Fatalf("router notes = %q", notes)
 	}
 	if !strings.HasSuffix(done.Text, "\n\nRouter: "+strings.Join(notes, "; ")) {
@@ -121,13 +126,16 @@ func TestRouter_ImplementWorkerPicksTheFavouredModel(t *testing.T) {
 	if *calls != 0 {
 		t.Fatalf("the execute prior must skip the decider: %d calls", *calls)
 	}
-	if names := e.runner.Names(); slices.Contains(names, "agy") {
-		t.Fatalf("the top-ranked ready model must be probed first, so Gemini is never checked: %v", names)
+	if usage := agyUsageCalls(e); usage != 1 {
+		t.Fatalf("ranking must read Gemini quota exactly once per dispatch: %d agy usage calls among %v", usage, e.runner.Names())
+	}
+	if model, ok := agyReviewModel(e); ok {
+		t.Fatalf("the top-ranked ready model must be used, so Antigravity is never run: %q", model)
 	}
 	if len(e.fake.SetModels) != 0 {
 		t.Fatal("the router must never switch the primary model")
 	}
-	if pi := e.runner.Calls()[0]; pi.Name != "pi" || !slices.Contains(pi.Args, "ollama-cloud/kimi-k2.7-code") {
+	if pi, ok := firstCall(e, "pi"); !ok || !slices.Contains(pi.Args, "ollama-cloud/kimi-k2.7-code") {
 		t.Fatalf("pi argv = %q", pi.Args)
 	}
 	updates := widgetLineCalls(e)
@@ -137,7 +145,7 @@ func TestRouter_ImplementWorkerPicksTheFavouredModel(t *testing.T) {
 	logPath, _, _ := strings.Cut(strings.SplitN(done.Text, "; activity log: ", 2)[1], "\n")
 	content, err := os.ReadFile(logPath)
 	must(t, err)
-	if !strings.Contains(string(content), notes[0]+"\n") || !strings.Contains(string(content), notes[1]+"\n") {
+	if !strings.Contains(string(content), notes[0]+"\n") {
 		t.Fatalf("activity log must record the router note: %q", content)
 	}
 
@@ -149,7 +157,7 @@ func TestRouter_ImplementWorkerPicksTheFavouredModel(t *testing.T) {
 	}
 	notes = e.routerNotes(retry)
 	want := "router: retry 1; floor raised to 0.65; demoted ollama-cloud/kimi-k2.7-code"
-	if !hasPrefix(notes, "router[prior]: ollama-cloud/kimi-k2.7-code U=1.00 | antigravity/gemini-4-carbon-medium U=0.75") || !slices.Contains(notes, want) {
+	if !hasPrefix(notes, "router[prior]: ollama-cloud/kimi-k2.7-code U=0.94 | antigravity/gemini-4-carbon-medium U=0.75") || !slices.Contains(notes, want) {
 		t.Fatalf("retry notes = %q, want %q", notes, want)
 	}
 	if !strings.HasSuffix(retry.Text, "\n\nRouter: "+strings.Join(notes, "; ")) {
@@ -266,34 +274,34 @@ func TestRouter_AgyDiscoveryFavoursTheRankedScout(t *testing.T) {
 
 	explored, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the routed architecture"}, nil)
 	must(t, err)
-	if explored.IsError || explored.Details["model"] != "ollama-cloud/mimo-v2.6-flash" {
-		t.Fatalf("explored = %+v, want scout #2", explored)
+	if explored.IsError || explored.Details["model"] != "opencode-go/mimo-v2.6-flash" {
+		t.Fatalf("explored = %+v, want the idle quota pool behind the same scout model", explored)
 	}
 	notes := e.routerNotes(explored)
-	if len(notes) != 1 || !strings.HasPrefix(notes[0], "router[classifier]: ollama-cloud/mimo-v2.6-flash U=") {
+	if len(notes) != 2 || !strings.HasPrefix(notes[0], "router[classifier]: opencode-go/mimo-v2.6-flash U=0.80 | ollama-cloud/mimo-v2.6-flash U=0.49") || notes[1] != "router: Pareto-dominated: ollama-cloud/mimo-v2.6-flash" {
 		t.Fatalf("router notes = %q", notes)
 	}
-	if !strings.HasSuffix(explored.Text, "\n\nRouter: "+notes[0]) {
+	if !strings.HasSuffix(explored.Text, "\n\nRouter: "+strings.Join(notes, "; ")) {
 		t.Fatalf("explored text = %q", explored.Text)
 	}
 	if *calls != 1 || len(e.promptLabels()) != 0 {
 		t.Fatalf("one decider call and no picker expected: %d %q", *calls, e.promptLabels())
 	}
 	pi, _ := e.runner.Last()
-	if !slices.Contains(pi.Args, "ollama-cloud/mimo-v2.6-flash") {
+	if !slices.Contains(pi.Args, "opencode-go/mimo-v2.6-flash") {
 		t.Fatalf("pi argv = %q", pi.Args)
 	}
 
 	e.runner.Reset()
 	again, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the routed architecture"}, nil)
 	must(t, err)
-	if again.IsError || again.Details["model"] != "opencode-go/mimo-v2.6-flash" {
+	if again.IsError || again.Details["model"] != "ollama-cloud/mimo-v2.6-flash" {
 		t.Fatalf("the second identical dispatch must demote the scout already used: %+v", again)
 	}
 	notes = e.routerNotes(again)
-	want := []string{"router[cache]: ollama-cloud/mimo-v2.6-flash U=", "router: retry 1; floor raised to 0.50; demoted ollama-cloud/mimo-v2.6-flash"}
-	if len(notes) != 2 || !strings.HasPrefix(notes[0], want[0]) || notes[1] != want[1] {
-		t.Fatalf("second notes = %q", notes)
+	want := []string{"router[cache]: opencode-go/mimo-v2.6-flash U=0.80 | ollama-cloud/mimo-v2.6-flash U=0.49", "router: Pareto-dominated: ollama-cloud/mimo-v2.6-flash", "router: retry 1; floor raised to 0.50; demoted opencode-go/mimo-v2.6-flash"}
+	if !slices.Equal(notes, want) {
+		t.Fatalf("second notes = %q, want %q", notes, want)
 	}
 	if *calls != 1 {
 		t.Fatalf("the classifier cache must make the second dispatch free: %d calls", *calls)
@@ -354,6 +362,29 @@ func agyReviewModel(e *env) (string, bool) {
 	return "", false
 }
 
+func countCalls(calls []workertest.Call, name, first string) int {
+	n := 0
+	for _, call := range calls {
+		if call.Name == name && len(call.Args) > 0 && call.Args[0] == first {
+			n++
+		}
+	}
+	return n
+}
+
+func agyUsageCalls(e *env) int {
+	return countCalls(e.runner.Calls(), "agy", "usage")
+}
+
+func firstCall(e *env, name string) (workertest.Call, bool) {
+	for _, call := range e.runner.Calls() {
+		if call.Name == name {
+			return call, true
+		}
+	}
+	return workertest.Call{}, false
+}
+
 func TestRouter_AgyReviewFollowsTheRankedModel(t *testing.T) {
 	e := newEnv(t)
 	e.stagedRun(true)
@@ -379,8 +410,11 @@ func TestRouter_AgyReviewFollowsTheRankedModel(t *testing.T) {
 	if !strings.HasSuffix(review.Text, "\n\nRouter: "+strings.Join(notes, "; ")) {
 		t.Fatalf("staged text = %q", review.Text)
 	}
-	if names := e.runner.Names(); slices.Contains(names, "agy") || !slices.Contains(names, "pi") {
-		t.Fatalf("the Pi reviewer runs through pi, not Antigravity: %v", names)
+	if names := e.runner.Names(); !slices.Contains(names, "pi") || agyUsageCalls(e) != 1 {
+		t.Fatalf("the Pi reviewer runs through pi, and ranking reads Gemini quota once: %v", names)
+	}
+	if model, ok := agyReviewModel(e); ok {
+		t.Fatalf("the Pi reviewer must not run Antigravity: %q", model)
 	}
 	if pi, _ := e.runner.Last(); pi.Name != "pi" || !slices.Contains(pi.Args, "zai/glm-5.4") {
 		t.Fatalf("pi argv = %q", pi.Args)
@@ -585,5 +619,153 @@ func TestRouter_DisabledLeavesTheAgyWorkerAlone(t *testing.T) {
 	plain, err := worker.NewAgyWorker(bare).Execute(context.Background(), worker.AgyParams{Prompt: "Map the bare architecture"}, nil)
 	if err != nil || plain.Details["model"] != "zai/glm-5.3-flash" || plain.Details["router"] != nil || *calls != 0 {
 		t.Fatalf("without an escalator the router stays off: (%+v, %v) calls %d", plain, err, *calls)
+	}
+}
+
+func expectHits(t *testing.T, e *env, want map[string]int, usage int) {
+	t.Helper()
+	if hits := e.hits(); !maps.Equal(hits, want) {
+		t.Fatalf("each meter must be read once per dispatch: endpoint hits %v, want %v", hits, want)
+	}
+	if got := agyUsageCalls(e); got != usage {
+		t.Fatalf("agy usage calls = %d, want %d", got, usage)
+	}
+}
+
+func TestRouter_QuotaUtilizationRanksTheImplementerPools(t *testing.T) {
+	e := newEnv(t)
+	e.enableRouter(t, snapshotFavouring(map[string]map[string]float64{
+		"gemini-4-carbon-medium": uniform(60),
+		"glm-5.4":                uniform(60),
+		"kimi-k2.7-code":         uniform(70),
+		"deepseek-v4.1-flash":    uniform(70),
+	}), nil)
+	run := workflow.New(e.agentDir).RunDir("run-quota1")
+	write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	write(t, filepath.Join(run, "task.md"), "Fix retry\n")
+	e.set(func() {
+		e.geminiRemaining = 0.5
+		e.ollamaRemaining = 100
+		e.goUsed = 95
+		e.piResponse = `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done."}]}}`
+	})
+	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
+		if len(call.Args) > 0 && call.Args[0] == "status" {
+			return workertest.OK(""), nil
+		}
+		return e.exec(call)
+	}
+	ctx := context.Background()
+
+	idle, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 1", RunID: "run-quota1"}, nil)
+	must(t, err)
+	notes := e.routerNotes(idle)
+	want := []string{"router[prior]: ollama-cloud/kimi-k2.7-code U=0.63 | opencode-go/deepseek-v4.1-flash U=0.47", "router: Pareto-dominated: opencode-go/deepseek-v4.1-flash"}
+	if idle.IsError || idle.Details["model"] != "ollama-cloud/kimi-k2.7-code" || !slices.Equal(notes, want) {
+		t.Fatalf("the idle pool must outrank the near-exhausted one for the same quality: %+v notes %q", idle, notes)
+	}
+	expectHits(t, e, map[string]int{"/mimo": 1, "/go": 1}, 1)
+
+	e.runner.Reset()
+	e.set(func() {
+		e.ollamaRemaining = 5
+		e.goUsed = 0
+	})
+	busy, err := e.impl.Execute(ctx, worker.ImplementParams{Prompt: "Only step 2", RunID: "run-quota1"}, nil)
+	must(t, err)
+	notes = e.routerNotes(busy)
+	want = []string{"router[prior]: opencode-go/deepseek-v4.1-flash U=0.63 | ollama-cloud/kimi-k2.7-code U=0.47", "router: Pareto-dominated: ollama-cloud/kimi-k2.7-code"}
+	if busy.IsError || busy.Details["model"] != "opencode-go/deepseek-v4.1-flash" || !slices.Equal(notes, want) {
+		t.Fatalf("the pools must swap once the other one is nearly spent: %+v notes %q", busy, notes)
+	}
+	expectHits(t, e, map[string]int{"/mimo": 2, "/go": 2}, 1)
+}
+
+func TestRouter_QuotaUtilizationRanksTheScoutPools(t *testing.T) {
+	e := newEnv(t)
+	e.enableRouter(t, snapshotFavouring(map[string]map[string]float64{
+		"glm-5.3-flash":   uniform(60),
+		"mimo-v2.6-flash": uniform(90),
+	}), nil)
+	calls := e.scriptDecider(`{"c":"reasoning","p":0.9}`)
+	ctx := context.Background()
+	e.set(func() {
+		e.ollamaRemaining = 100
+		e.goUsed = 95
+	})
+
+	idle, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the quota-aware architecture"}, nil)
+	must(t, err)
+	notes := e.routerNotes(idle)
+	want := []string{"router[classifier]: ollama-cloud/mimo-v2.6-flash U=1.26 | opencode-go/mimo-v2.6-flash U=0.94", "router: Pareto-dominated: opencode-go/mimo-v2.6-flash"}
+	if idle.IsError || idle.Details["model"] != "ollama-cloud/mimo-v2.6-flash" || !slices.Equal(notes, want) {
+		t.Fatalf("the idle pool must outrank the near-exhausted one for the same scout: %+v notes %q", idle, notes)
+	}
+	expectHits(t, e, map[string]int{"/mimo": 1, "/go": 1}, 0)
+
+	e.runner.Reset()
+	e.set(func() {
+		e.ollamaRemaining = 5
+		e.goUsed = 0
+	})
+	busy, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the spent quota architecture"}, nil)
+	must(t, err)
+	notes = e.routerNotes(busy)
+	want = []string{"router[classifier]: opencode-go/mimo-v2.6-flash U=1.26 | ollama-cloud/mimo-v2.6-flash U=0.94", "router: Pareto-dominated: ollama-cloud/mimo-v2.6-flash"}
+	if busy.IsError || busy.Details["model"] != "opencode-go/mimo-v2.6-flash" || !slices.Equal(notes, want) {
+		t.Fatalf("the pools must swap once the other one is nearly spent: %+v notes %q", busy, notes)
+	}
+	expectHits(t, e, map[string]int{"/mimo": 2, "/go": 2}, 0)
+	if *calls != 2 {
+		t.Fatalf("each new prompt is classified once: %d calls", *calls)
+	}
+}
+
+func TestRouter_QuotaUtilizationRanksTheReviewerPools(t *testing.T) {
+	e := newEnv(t)
+	e.stagedRun(true)
+	cfg := testPrefs()
+	cfg.Antigravity = []string{"gemini-4-carbon-medium"}
+	cfg.Reviewer = []string{"ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"}
+	e.enableRouterConfig(t, snapshotFavouring(map[string]map[string]float64{
+		"gemini-4-carbon-medium": uniform(60),
+		"kimi-k2.7-code":         uniform(70),
+		"deepseek-v4.1-flash":    uniform(70),
+	}), cfg, nil)
+	calls := e.scriptDecider(`{"c":"coding","p":0.9}`)
+	ctx := context.Background()
+	e.set(func() {
+		e.geminiRemaining = 0.5
+		e.ollamaRemaining = 100
+		e.goUsed = 95
+	})
+
+	idle, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the quota-aware change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	must(t, err)
+	notes := e.routerNotes(idle)
+	want := []string{"router[classifier]: ollama-cloud/kimi-k2.7-code U=0.63 | opencode-go/deepseek-v4.1-flash U=0.47", "router: Pareto-dominated: opencode-go/deepseek-v4.1-flash"}
+	if idle.IsError || idle.Details["model"] != "ollama-cloud/kimi-k2.7-code" || !slices.Equal(notes, want) {
+		t.Fatalf("the idle pool must outrank the near-exhausted one for the same reviewer: %+v notes %q", idle, notes)
+	}
+	if pi, _ := e.runner.Last(); pi.Name != "pi" || !slices.Contains(pi.Args, "ollama-cloud/kimi-k2.7-code") {
+		t.Fatalf("the ranked Pi reviewer runs through pi: %q", pi.Args)
+	}
+	expectHits(t, e, map[string]int{"/mimo": 1, "/go": 1}, 1)
+
+	e.runner.Reset()
+	e.set(func() {
+		e.ollamaRemaining = 5
+		e.goUsed = 0
+	})
+	busy, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the spent quota change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	must(t, err)
+	notes = e.routerNotes(busy)
+	want = []string{"router[classifier]: opencode-go/deepseek-v4.1-flash U=0.63 | ollama-cloud/kimi-k2.7-code U=0.47", "router: Pareto-dominated: ollama-cloud/kimi-k2.7-code"}
+	if busy.IsError || busy.Details["model"] != "opencode-go/deepseek-v4.1-flash" || !slices.Equal(notes, want) {
+		t.Fatalf("the pools must swap once the other one is nearly spent: %+v notes %q", busy, notes)
+	}
+	expectHits(t, e, map[string]int{"/mimo": 2, "/go": 2}, 1)
+	if *calls != 2 {
+		t.Fatalf("each new prompt is classified once: %d calls", *calls)
 	}
 }

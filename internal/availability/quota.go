@@ -44,6 +44,20 @@ type Availability struct {
 	Detail string `json:"detail"`
 }
 
+type Reading struct {
+	Availability
+	Util    float64
+	HasUtil bool
+}
+
+func clamp01(v float64) float64 {
+	return math.Max(0, math.Min(1, v))
+}
+
+func unread(status Status, detail string) Reading {
+	return Reading{Availability: Availability{Status: status, Detail: detail}}
+}
+
 type Doer interface {
 	Do(req *http.Request) (*http.Response, error)
 }
@@ -258,26 +272,26 @@ func QuotaHeadroom(kind Route, body []byte) (float64, bool) {
 	}
 }
 
-func ScoutAvailability(ctx context.Context, keys KeySource, doer Doer, endpoints Endpoints, route Route) (Availability, error) {
+func ScoutReading(ctx context.Context, keys KeySource, doer Doer, endpoints Endpoints, route Route) (Reading, error) {
 	if err := ctx.Err(); err != nil {
-		return Availability{}, err
+		return Reading{}, err
 	}
 	url, provider, ok := endpoints.Resolve(route)
 	if !ok {
-		return Availability{Status: StatusUnknown, Detail: DetailQuotaUnknown}, nil
+		return unread(StatusUnknown, DetailQuotaUnknown), nil
 	}
 	if keys == nil {
-		return Availability{Status: StatusUnavailable, Detail: DetailNoCredential}, nil
+		return unread(StatusUnavailable, DetailNoCredential), nil
 	}
 	key, err := keys.APIKey(ctx, provider)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return Availability{}, ctxErr
+			return Reading{}, ctxErr
 		}
-		return Availability{Status: StatusUnknown, Detail: ProviderCheckUnavailableText(provider)}, nil
+		return unread(StatusUnknown, ProviderCheckUnavailableText(provider)), nil
 	}
 	if key == "" {
-		return Availability{Status: StatusUnavailable, Detail: DetailNoCredential}, nil
+		return unread(StatusUnavailable, DetailNoCredential), nil
 	}
 
 	reqCtx, cancel := context.WithTimeout(ctx, ScoutHTTPTimeout)
@@ -286,9 +300,9 @@ func ScoutAvailability(ctx context.Context, keys KeySource, doer Doer, endpoints
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return Availability{}, ctxErr
+			return Reading{}, ctxErr
 		}
-		return Availability{Status: StatusUnknown, Detail: ProviderCheckUnavailableText(provider)}, nil
+		return unread(StatusUnknown, ProviderCheckUnavailableText(provider)), nil
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 
@@ -298,9 +312,9 @@ func ScoutAvailability(ctx context.Context, keys KeySource, doer Doer, endpoints
 	resp, err := doer.Do(req)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return Availability{}, ctxErr
+			return Reading{}, ctxErr
 		}
-		return Availability{Status: StatusUnknown, Detail: ProviderCheckUnavailableText(provider)}, nil
+		return unread(StatusUnknown, ProviderCheckUnavailableText(provider)), nil
 	}
 	defer resp.Body.Close()
 
@@ -312,26 +326,35 @@ func ScoutAvailability(ctx context.Context, keys KeySource, doer Doer, endpoints
 		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
 			status = StatusUnavailable
 		}
-		return Availability{Status: status, Detail: QuotaHTTPText(resp.StatusCode)}, nil
+		return unread(status, QuotaHTTPText(resp.StatusCode)), nil
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxQuotaBodyBytes))
 	if err != nil || !json.Valid(body) {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return Availability{}, ctxErr
+			return Reading{}, ctxErr
 		}
-		return Availability{Status: StatusUnknown, Detail: ProviderCheckUnavailableText(provider)}, nil
+		return unread(StatusUnknown, ProviderCheckUnavailableText(provider)), nil
 	}
 
 	headroom, ok := QuotaHeadroom(route, body)
 	if !ok {
-		return Availability{Status: StatusUnknown, Detail: DetailQuotaUnknown}, nil
+		return unread(StatusUnknown, DetailQuotaUnknown), nil
 	}
 	status := StatusDepleted
 	if headroom >= MinimumHeadroom {
 		status = StatusReady
 	}
-	return Availability{Status: status, Detail: IncludedHeadroomText(int(math.Floor(headroom)))}, nil
+	return Reading{
+		Availability: Availability{Status: status, Detail: IncludedHeadroomText(int(math.Floor(headroom)))},
+		Util:         clamp01(1 - headroom/100),
+		HasUtil:      true,
+	}, nil
+}
+
+func ScoutAvailability(ctx context.Context, keys KeySource, doer Doer, endpoints Endpoints, route Route) (Availability, error) {
+	r, err := ScoutReading(ctx, keys, doer, endpoints, route)
+	return r.Availability, err
 }
 
 func SelectScout(ctx context.Context, keys KeySource, doer Doer, endpoints Endpoints, forced Route) (Route, error) {
@@ -368,12 +391,12 @@ type agyUsagePayload struct {
 	} `json:"command"`
 }
 
-func GeminiQuota(ctx context.Context, runner CommandRunner) (Availability, error) {
+func GeminiReading(ctx context.Context, runner CommandRunner) (Reading, error) {
 	if err := ctx.Err(); err != nil {
-		return Availability{}, err
+		return Reading{}, err
 	}
 	if runner == nil {
-		return Availability{Status: StatusUnknown, Detail: DetailQuotaCheckUnavailable}, nil
+		return unread(StatusUnknown, DetailQuotaCheckUnavailable), nil
 	}
 	runCtx, cancel := context.WithTimeout(ctx, GeminiQuotaTimeout)
 	defer cancel()
@@ -381,20 +404,20 @@ func GeminiQuota(ctx context.Context, runner CommandRunner) (Availability, error
 	out, err := runner.RunCommand(runCtx, "agy", []string{"usage", "--json"})
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return Availability{}, ctxErr
+			return Reading{}, ctxErr
 		}
-		return Availability{Status: StatusUnknown, Detail: DetailQuotaCheckUnavailable}, nil
+		return unread(StatusUnknown, DetailQuotaCheckUnavailable), nil
 	}
 	if out.Code != 0 {
-		return Availability{Status: StatusUnknown, Detail: DetailQuotaUnverified}, nil
+		return unread(StatusUnknown, DetailQuotaUnverified), nil
 	}
 
 	var parsed agyUsagePayload
 	if err := json.Unmarshal([]byte(out.Stdout), &parsed); err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return Availability{}, ctxErr
+			return Reading{}, ctxErr
 		}
-		return Availability{Status: StatusUnknown, Detail: DetailQuotaCheckUnavailable}, nil
+		return unread(StatusUnknown, DetailQuotaCheckUnavailable), nil
 	}
 
 	if parsed.Command != nil && parsed.Command.Data != nil {
@@ -425,14 +448,23 @@ func GeminiQuota(ctx context.Context, runner CommandRunner) (Availability, error
 				if headroom > 0 {
 					status = StatusReady
 				}
-				return Availability{
-					Status: status,
-					Detail: GeminiRemainingText(int(math.Floor(headroom * 100))),
+				return Reading{
+					Availability: Availability{
+						Status: status,
+						Detail: GeminiRemainingText(int(math.Floor(headroom * 100))),
+					},
+					Util:    clamp01(1 - headroom),
+					HasUtil: true,
 				}, nil
 			}
 			break
 		}
 	}
 
-	return Availability{Status: StatusUnknown, Detail: DetailQuotaUnverified}, nil
+	return unread(StatusUnknown, DetailQuotaUnverified), nil
+}
+
+func GeminiQuota(ctx context.Context, runner CommandRunner) (Availability, error) {
+	r, err := GeminiReading(ctx, runner)
+	return r.Availability, err
 }

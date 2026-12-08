@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -47,6 +48,8 @@ type env struct {
 	zaiUsed         float64
 	ollamaRemaining float64
 	geminiRemaining float64
+	goUsed          float64
+	quotaHits       map[string]int
 	failedReview    bool
 	agyFailure      *worker.Result
 	agyResponse     string
@@ -151,6 +154,10 @@ func (e *env) startQuotaServer() {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		if e.quotaHits == nil {
+			e.quotaHits = map[string]int{}
+		}
+		e.quotaHits[r.URL.Path]++
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/glm":
@@ -170,9 +177,9 @@ func (e *env) startQuotaServer() {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"usage": map[string]any{
-					"rolling": map[string]any{"status": "ok", "percent": 0},
-					"weekly":  map[string]any{"status": "ok", "percent": 0},
-					"monthly": map[string]any{"status": "ok", "percent": 0},
+					"rolling": map[string]any{"status": "ok", "percent": e.goUsed},
+					"weekly":  map[string]any{"status": "ok", "percent": e.goUsed},
+					"monthly": map[string]any{"status": "ok", "percent": e.goUsed},
 				},
 			})
 		default:
@@ -181,6 +188,12 @@ func (e *env) startQuotaServer() {
 	}))
 	e.t.Cleanup(srv.Close)
 	e.endpoints = availability.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo", Go: srv.URL + "/go"}
+}
+
+func (e *env) hits() map[string]int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return maps.Clone(e.quotaHits)
 }
 
 func (e *env) exec(call workertest.Call) (worker.Result, error) {

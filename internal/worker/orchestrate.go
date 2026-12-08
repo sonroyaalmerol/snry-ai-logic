@@ -137,8 +137,8 @@ func (w *AgyWorker) addAwaiting(role availability.Role) {
 	w.awaiting[role] = true
 }
 
-func (w *AgyWorker) geminiCheck(ctx context.Context) (availability.Availability, error) {
-	return GeminiQuota(ctx, w.deps.Runner)
+func (w *AgyWorker) geminiReading(ctx context.Context) (availability.Reading, error) {
+	return GeminiReading(ctx, w.deps.Runner)
 }
 
 const (
@@ -186,7 +186,7 @@ func noteIf(missing *inventory.Missing) []string {
 	return []string{missing.Error()}
 }
 
-func (w *AgyWorker) candidates(chain []string, skipProbe bool) []availability.Candidate {
+func (w *AgyWorker) candidates(chain []string, skipProbe bool, meter *availability.Meter) []availability.Candidate {
 	var piKeys []string
 	for _, key := range chain {
 		if !modelconfig.IsAntigravity(key) {
@@ -194,10 +194,10 @@ func (w *AgyWorker) candidates(chain []string, skipProbe bool) []availability.Ca
 		}
 	}
 	byKey := make(map[string]availability.Candidate, len(piKeys))
-	for _, candidate := range availability.ModelCandidates(w.deps.Host.Models(), w.deps.Doer, w.deps.Endpoints, piKeys) {
+	for _, candidate := range meter.Candidates(piKeys) {
 		byKey[candidate.Key] = candidate
 	}
-	gemini := availability.Shared(w.geminiCheck)
+	gemini := meter.Antigravity()
 	out := make([]availability.Candidate, 0, len(chain))
 	for _, key := range chain {
 		if modelconfig.IsAntigravity(key) {
@@ -234,9 +234,9 @@ func errText(text string) error {
 	return errors.New(text)
 }
 
-func GeminiQuota(ctx context.Context, runner Runner) (availability.Availability, error) {
+func GeminiReading(ctx context.Context, runner Runner) (availability.Reading, error) {
 	if runner == nil {
-		return availability.GeminiQuota(ctx, nil)
+		return availability.GeminiReading(ctx, nil)
 	}
 	command := availability.CommandFunc(func(ctx context.Context, name string, args []string) (availability.CommandOutput, error) {
 		result, err := runner.Run(ctx, name, args, RunOpts{Timeout: availability.GeminiQuotaTimeout, MaxBuffer: 32 * 1024}, nil)
@@ -245,7 +245,12 @@ func GeminiQuota(ctx context.Context, runner Runner) (availability.Availability,
 		}
 		return availability.CommandOutput{Stdout: result.Stdout, Code: result.Code}, nil
 	})
-	return availability.GeminiQuota(ctx, command)
+	return availability.GeminiReading(ctx, command)
+}
+
+func GeminiQuota(ctx context.Context, runner Runner) (availability.Availability, error) {
+	r, err := GeminiReading(ctx, runner)
+	return r.Availability, err
 }
 
 func (w *AgyWorker) exec(ctx context.Context, name string, args []string, opts RunOpts) (Result, error) {
@@ -294,7 +299,8 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	if len(chain) > 0 {
 		original = chain[0]
 	}
-	candidates := w.candidates(chain, discovery || stage != "")
+	meter := availability.NewMeter(host.Models(), w.deps.Doer, w.deps.Endpoints, w.geminiReading)
+	candidates := w.candidates(chain, discovery || stage != "", meter)
 
 	var routed routeTask
 	var routerNotes []string
@@ -304,7 +310,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 			routerStage = RouterStageDiscover
 		}
 		var err error
-		routed, candidates, original, routerNotes, err = w.routeDispatch(ctx, params, routerStage, original, candidates)
+		routed, candidates, original, routerNotes, err = w.routeDispatch(ctx, params, routerStage, original, candidates, meter)
 		if err != nil {
 			return ToolResult{}, err
 		}
@@ -513,10 +519,10 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	}, nil
 }
 
-func (w *AgyWorker) routeDispatch(ctx context.Context, params AgyParams, stage, original string, candidates []availability.Candidate) (routeTask, []availability.Candidate, string, []string, error) {
+func (w *AgyWorker) routeDispatch(ctx context.Context, params AgyParams, stage, original string, candidates []availability.Candidate, meter *availability.Meter) (routeTask, []availability.Candidate, string, []string, error) {
 	rankKeys := candidateKeys(candidates)
 	task := w.deps.routeTask(params.RunID, stage, params.Prompt, rankKeys)
-	decision := task.decide(ctx, w.deps, params.Prompt, rankKeys)
+	decision := task.decide(ctx, w.deps, meter, params.Prompt, rankKeys)
 	notes := task.notes(decision)
 	ordered := router.ApplyOrder(rankKeys, decision, task.exclude)
 	candidates = orderCandidates(candidates, ordered)

@@ -40,13 +40,17 @@ func (d Deps) routeTask(runID, stage, prompt string, keys []string) routeTask {
 	return task
 }
 
-func (t routeTask) decide(ctx context.Context, d Deps, prompt string, keys []string) router.Decision {
-	return router.Order(ctx, router.Deps{
+func (t routeTask) decide(ctx context.Context, d Deps, meter *availability.Meter, prompt string, keys []string) router.Decision {
+	deps := router.Deps{
 		Cfg:        t.raised,
 		Models:     d.Host.Models(),
 		AgentDir:   d.Store.AgentDir,
 		Classifier: d.Classifier,
-	}, t.stage, prompt, workerCandidates(t.raised, keys))
+	}
+	if meter != nil {
+		deps.Quota = meter.Utilization
+	}
+	return router.Order(ctx, deps, t.stage, prompt, workerCandidates(t.raised, keys))
 }
 
 func (t routeTask) notes(decision router.Decision) []string {

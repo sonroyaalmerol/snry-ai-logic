@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
@@ -33,6 +35,12 @@ func pickerPrefs() modelconfig.Config {
 	return modelconfig.Config{
 		Implementers: []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"},
 	}
+}
+
+type doerFunc func(req *http.Request) (*http.Response, error)
+
+func (f doerFunc) Do(req *http.Request) (*http.Response, error) {
+	return f(req)
 }
 
 func TestGuardrails_ImplementersAndPrompt(t *testing.T) {
@@ -71,6 +79,7 @@ type pickerEnv struct {
 	inv       inventory.Set
 	doer      availability.Doer
 	setZai    func(used float64)
+	hitCounts func() map[string]int
 }
 
 func newPickerEnv(t *testing.T) *pickerEnv {
@@ -78,6 +87,10 @@ func newPickerEnv(t *testing.T) *pickerEnv {
 	var (
 		mu       sync.Mutex
 		zaiQuota = 0.0
+	)
+	var (
+		hitsMu sync.Mutex
+		hits   = map[string]int{}
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/glm" {
@@ -124,11 +137,21 @@ func newPickerEnv(t *testing.T) *pickerEnv {
 		},
 		models: fake.Models(),
 		inv:    inventory.NewSet(pickerPi, nil, pickerAgy, nil),
-		doer:   srv.Client(),
+		doer: doerFunc(func(req *http.Request) (*http.Response, error) {
+			hitsMu.Lock()
+			hits[req.URL.Path]++
+			hitsMu.Unlock()
+			return srv.Client().Do(req)
+		}),
 		setZai: func(used float64) {
 			mu.Lock()
 			zaiQuota = used
 			mu.Unlock()
+		},
+		hitCounts: func() map[string]int {
+			hitsMu.Lock()
+			defer hitsMu.Unlock()
+			return maps.Clone(hits)
 		},
 	}
 }
@@ -364,5 +387,62 @@ func TestGuardrails_PickImplementerFollowsTheRouter(t *testing.T) {
 	res, err = PickImplementerWith(ctx, cfg, env.inv, env.models, env.doer, env.endpoints, map[string]bool{"antigravity": true}, geminiReady, skipped)
 	if err != nil || res.Model != "zai/glm-5.4" || len(res.Notes) != 2 || res.Notes[0] != "router[stub]: zai/glm-5.4 U=1.00" || res.Notes[1] != `stub saw "execute" "Fix it" [zai/glm-5.4 ollama-cloud/kimi-k2.7-code opencode-go/deepseek-v4.1-flash]` {
 		t.Fatalf("a ready top pick leaves only the router notes: (%+v, %v)", res, err)
+	}
+}
+
+func TestPickImplementerWithMeterProbesEachProviderOnce(t *testing.T) {
+	env := newPickerEnv(t)
+	ctx := context.Background()
+	env.setZai(80)
+	var usage atomic.Int32
+	meter := availability.NewMeter(env.models, env.doer, env.endpoints, func(ctx context.Context) (availability.Reading, error) {
+		usage.Add(1)
+		return availability.GeminiReading(ctx, availability.CommandFunc(func(context.Context, string, []string) (availability.CommandOutput, error) {
+			return availability.CommandOutput{Stdout: `{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"remaining_fraction":0.75}]}]}}}`}, nil
+		}))
+	})
+	var seen map[string]float64
+	routerFn := func(ctx context.Context, _, _ string, keys []string) Decision {
+		seen = make(map[string]float64, len(keys))
+		for _, key := range keys {
+			if util, ok := meter.Utilization(ctx, key); ok {
+				seen[key] = util
+			}
+		}
+		return Decision{Ranked: []Scored{{Key: "zai/glm-5.4"}}}
+	}
+	res, err := PickImplementerWith(ctx, pickerPrefs(), env.inv, env.models, env.doer, env.endpoints, nil, nil, PickOptions{Stage: "execute", Prompt: "Fix it", Router: routerFn, Meter: meter})
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if res.Model != "zai/glm-5.4" || len(res.Notes) != 0 {
+		t.Fatalf("the ranked ready model must win without further notes: %+v", res)
+	}
+	if len(seen) != 2 {
+		t.Fatalf("ranking saw utilization for %v, want only the parsed zai and Gemini pools", seen)
+	}
+	for key, want := range map[string]float64{"zai/glm-5.4": 0.2, "antigravity/gemini-4-carbon-medium": 0.25} {
+		if diff := seen[key] - want; diff > 1e-9 || diff < -1e-9 {
+			t.Fatalf("ranking saw %s at %v, want %v", key, seen[key], want)
+		}
+	}
+	if want := map[string]int{"/glm": 1, "/mimo": 1, "/go": 1}; !reflect.DeepEqual(env.hitCounts(), want) {
+		t.Fatalf("quota endpoint hits = %v, want %v", env.hitCounts(), want)
+	}
+	if got := usage.Load(); got != 1 {
+		t.Fatalf("agy usage calls = %d, want 1", got)
+	}
+
+	ranked := PickOptions{Router: rankStub([]string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4"})}
+	withoutMeter, err := PickImplementerWith(ctx, pickerPrefs(), env.inv, env.models, env.doer, env.endpoints, nil, nil, ranked)
+	if err != nil || withoutMeter.Model != "zai/glm-5.4" || !slices.Equal(withoutMeter.Notes, []string{"antigravity/gemini-4-carbon-medium: Gemini quota check unavailable"}) {
+		t.Fatalf("without a meter the nil Gemini check keeps the router's own detail: (%+v, %v)", withoutMeter, err)
+	}
+	nilGemini, err := PickImplementerWith(ctx, pickerPrefs(), env.inv, env.models, env.doer, env.endpoints, nil, nil, PickOptions{Router: ranked.Router, Meter: availability.NewMeter(env.models, env.doer, env.endpoints, nil)})
+	if err != nil || nilGemini.Model != "zai/glm-5.4" || !slices.Equal(nilGemini.Notes, []string{"antigravity/gemini-4-carbon-medium: quota check unavailable"}) {
+		t.Fatalf("a meter without a Gemini check reports the availability detail: (%+v, %v)", nilGemini, err)
+	}
+	if want := map[string]int{"/glm": 3, "/mimo": 1, "/go": 1}; !reflect.DeepEqual(env.hitCounts(), want) {
+		t.Fatalf("quota endpoint hits = %v, want %v", env.hitCounts(), want)
 	}
 }

@@ -178,8 +178,13 @@ func (w *ImplementWorker) skipProvider(provider string) {
 	w.skipped[provider] = true
 }
 
+func (w *ImplementWorker) geminiReading(ctx context.Context) (availability.Reading, error) {
+	return GeminiReading(ctx, w.deps.Runner)
+}
+
 func (w *ImplementWorker) geminiCheck(ctx context.Context) (availability.Availability, error) {
-	return GeminiQuota(ctx, w.deps.Runner)
+	r, err := w.geminiReading(ctx)
+	return r.Availability, err
 }
 
 func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, onUpdate Update) (ToolResult, error) {
@@ -211,7 +216,8 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	inv := w.deps.inventory(ctx)
 	prompt := router.ImplementerPrompt(string(taskBytes), plan, params.Prompt)
 	chain, _ := inv.ImplementerCandidates(cfg.Implementers)
-	pick := router.PickOptions{}
+	meter := availability.NewMeter(host.Models(), w.deps.Doer, w.deps.Endpoints, w.geminiReading)
+	pick := router.PickOptions{Meter: meter}
 	var routed routeTask
 	var decision router.Decision
 	if w.deps.routingEnabled() {
@@ -221,8 +227,9 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			Stage:  RouterStageExecute,
 			Prompt: brief,
 			Demote: routed.exclude,
+			Meter:  meter,
 			Router: func(ctx context.Context, _, text string, keys []string) router.Decision {
-				decision = routed.decide(ctx, w.deps, text, keys)
+				decision = routed.decide(ctx, w.deps, meter, text, keys)
 				return decision
 			},
 		}
