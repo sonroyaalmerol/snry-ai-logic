@@ -25,6 +25,7 @@ var (
 )
 
 type Config struct {
+	Presets      []Preset `json:"presets,omitempty"`
 	Scouts       []string `json:"scouts"`
 	Implementers []string `json:"implementers"`
 	Antigravity  []string `json:"antigravity"`
@@ -35,13 +36,14 @@ type Config struct {
 }
 
 type layer struct {
-	Scouts       *[]string `json:"scouts"`
-	Implementers *[]string `json:"implementers"`
-	Antigravity  *[]string `json:"antigravity"`
-	Reviewer     *[]string `json:"reviewer"`
-	Compaction   *[]string `json:"compaction"`
-	Preferences  *[]string `json:"preferences"`
-	Router       *Router   `json:"router"`
+	Presets      *json.RawMessage `json:"presets"`
+	Scouts       *[]string        `json:"scouts"`
+	Implementers *[]string        `json:"implementers"`
+	Antigravity  *[]string        `json:"antigravity"`
+	Reviewer     *[]string        `json:"reviewer"`
+	Compaction   *[]string        `json:"compaction"`
+	Preferences  *[]string        `json:"preferences"`
+	Router       *Router          `json:"router"`
 }
 
 func Path(agentDir string) string {
@@ -114,6 +116,15 @@ func (c *Config) apply(raw []byte, subject string) error {
 	if l.Preferences != nil {
 		c.Preferences = *l.Preferences
 	}
+	if l.Presets != nil {
+		var presets []Preset
+		dec := json.NewDecoder(bytes.NewReader(*l.Presets))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&presets); err != nil {
+			return fmt.Errorf("%s: presets: %w", subject, err)
+		}
+		c.Presets = presets
+	}
 	if l.Router != nil {
 		c.Router = l.Router
 	}
@@ -149,6 +160,9 @@ func (c Config) Validate() error {
 			}
 			seen[key] = true
 		}
+	}
+	if err := validatePresets(c.Presets); err != nil {
+		return err
 	}
 	if c.Router != nil {
 		if err := c.Router.Validate(); err != nil {
