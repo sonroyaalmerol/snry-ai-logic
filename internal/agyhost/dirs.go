@@ -1,0 +1,97 @@
+package agyhost
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
+)
+
+const (
+	StateDirEnv   = "SNRY_MWP_AGY_DIR"
+	ModelEnv      = "SNRY_MWP_AGY_MODEL"
+	WorkspaceEnv  = "SNRY_MWP_AGY_WORKSPACE"
+	xdgConfigEnv  = "XDG_CONFIG_HOME"
+	piAgentDirEnv = "PI_CODING_AGENT_DIR"
+
+	sessionsDirName = "sessions"
+	sessionFileExt  = ".json"
+
+	dirMode  os.FileMode = 0o700
+	fileMode os.FileMode = 0o600
+
+	gitProbeTimeout = 5 * time.Second
+	gitProbeBuffer  = 4096
+)
+
+var ErrNoStateDir = errors.New("cannot determine the agy state directory; set SNRY_MWP_AGY_DIR")
+
+func StateDir(getenv func(string) string, home string) string {
+	if getenv != nil {
+		if dir := strings.TrimSpace(getenv(StateDirEnv)); dir != "" {
+			return dir
+		}
+		if xdg := strings.TrimSpace(getenv(xdgConfigEnv)); xdg != "" {
+			return filepath.Join(xdg, "snry-mwp", "agy")
+		}
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".config", "snry-mwp", "agy")
+}
+
+func PiAgentDir(getenv func(string) string, home string) string {
+	if getenv != nil {
+		if dir := strings.TrimSpace(getenv(piAgentDirEnv)); dir != "" {
+			return dir
+		}
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".pi", "agent")
+}
+
+func SessionsDir(stateDir string) string {
+	return filepath.Join(stateDir, sessionsDirName)
+}
+
+func SessionPath(ctx context.Context, stateDir, cwd string, runner worker.Runner) string {
+	root, _ := RepoRoot(ctx, cwd, runner)
+	return sessionPath(stateDir, root)
+}
+
+func sessionPath(stateDir, root string) string {
+	return filepath.Join(SessionsDir(stateDir), SessionKey(root)+sessionFileExt)
+}
+
+func RepoRoot(ctx context.Context, cwd string, runner worker.Runner) (string, bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	if runner == nil {
+		runner = worker.ExecRunner{}
+	}
+	result, err := runner.Run(ctx, "git", []string{"rev-parse", "--show-toplevel"}, worker.RunOpts{Cwd: cwd, Timeout: gitProbeTimeout, MaxBuffer: gitProbeBuffer}, nil)
+	if err == nil && result.Code == 0 {
+		if top := strings.TrimSpace(result.Stdout); top != "" {
+			return top, true
+		}
+	}
+	return filepath.Clean(cwd), false
+}
+
+func SessionKey(root string) string {
+	sum := sha256.Sum256([]byte(root))
+	return hex.EncodeToString(sum[:16])
+}
