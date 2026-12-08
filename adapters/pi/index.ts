@@ -232,6 +232,10 @@ class Core {
 		child.once("close", () => clearTimeout(timer));
 	}
 
+	killNow(): void {
+		this.child?.kill("SIGTERM");
+	}
+
 	fail(reason: string): void {
 		if (this.down) return;
 		this.failure = reason;
@@ -380,6 +384,7 @@ export default function (pi: ExtensionAPI) {
 		},
 		described.ok ? undefined : described.reason,
 	);
+	process.once("exit", () => core.killNow());
 	const link = core.link;
 
 	function contextFor(token: unknown): ExtensionContext {
