@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/atomicfile"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/filelock"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 )
 
@@ -170,6 +171,14 @@ func (s Store) SaveState(id string, next State) error {
 }
 
 func (s Store) UpdateState(id string, patch func(*State)) (State, error) {
+	if _, err := s.ReadState(id); err != nil {
+		return State{}, err
+	}
+	unlock, err := filelock.Lock(filepath.Join(s.RunDir(id), "state.lock"))
+	if err != nil {
+		return State{}, err
+	}
+	defer unlock()
 	cur, err := s.ReadState(id)
 	if err != nil {
 		return State{}, err
@@ -327,8 +336,5 @@ func (s Store) ReadHandoff(id string, stage int) (string, string, error) {
 }
 
 func writeFileMode(path string, data []byte, perm os.FileMode) error {
-	if err := os.WriteFile(path, data, perm); err != nil {
-		return err
-	}
-	return os.Chmod(path, perm)
+	return atomicfile.Write(path, data, perm)
 }

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
@@ -384,6 +385,49 @@ func TestAssertActiveStageMismatchReturnsSentinel(t *testing.T) {
 	_, err = store.AssertActive(ports.Marker{ID: id, Stage: StagePlan}, "sess-1")
 	if !errors.Is(err, ErrStageClosed) || err.Error() != ErrStageSessionClosed {
 		t.Fatalf("AssertActive = %v, want ErrStageClosed with the unchanged message", err)
+	}
+}
+
+func TestUpdateStateSerializesConcurrentPatches(t *testing.T) {
+	store := New(t.TempDir())
+	id, root, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveState(id, State{SessionID: "sess-1"}); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	failures := make(chan error, 20)
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := store.UpdateState(id, func(st *State) { st.Recoveries++ }); err != nil {
+				failures <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(failures)
+	for err := range failures {
+		t.Fatal(err)
+	}
+	got, err := store.ReadState(id)
+	if err != nil || got.Recoveries != 20 || got.SessionID != "sess-1" {
+		t.Fatalf("ReadState = %+v (%v), want 20 recoveries", got, err)
+	}
+	for _, name := range []string{"cwd.txt", "task.md"} {
+		info, err := os.Stat(filepath.Join(root, name))
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Fatalf("%s mode: %v %v", name, info, err)
+		}
+	}
+	if _, err := store.UpdateState("run-missing", func(st *State) { st.Recoveries++ }); err == nil || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("UpdateState on a missing run = %v, want a not-exist error naming state.json", err)
+	}
+	if _, err := os.Stat(filepath.Join(store.RunDir("run-missing"), "state.lock")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a missing run must not gain a lock file: %v", err)
 	}
 }
 
