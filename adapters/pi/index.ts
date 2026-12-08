@@ -1,6 +1,7 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { convertToLlm, getAgentDir, serializeConversation } from "@earendil-works/pi-coding-agent";
 import type {
 	AgentToolResult,
@@ -29,6 +30,7 @@ const describeBuffer = 16 * 1024 * 1024;
 const stderrTailBytes = 2048;
 const stopGraceMs = 2000;
 const shutdownGraceMs = 60000;
+const execFileAsync = promisify(execFile);
 
 type Params = Record<string, unknown>;
 type SendOptions = { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean };
@@ -337,26 +339,39 @@ function commandContext(ctx: ExtensionContext): ExtensionCommandContext {
 	return ctx as ExtensionCommandContext;
 }
 
-function describeBinary(binary: string, agentDir: string): Described {
+async function describeBinary(binary: string, agentDir: string): Promise<Described> {
 	const command = `"${binary} describe --agent-dir ${agentDir}"`;
-	const run = spawnSync(binary, ["describe", "--agent-dir", agentDir], { encoding: "utf8", timeout: describeTimeoutMs, maxBuffer: describeBuffer });
-	if (run.error) return { ok: false, reason: `could not run ${command}: ${run.error.message}` };
-	if (run.status !== 0) {
-		const detail = run.stderr
-			.split("\n")
-			.map((line) => line.trim())
-			.filter(Boolean)
-			.at(-1);
-		const status = run.status === null ? `was killed by ${run.signal ?? "a signal"}` : `exited with code ${run.status}`;
-		return { ok: false, reason: `${command} ${status}${detail ? `: ${detail.slice(0, 200)}` : ""}` };
+	let stdout: string;
+	try {
+		({ stdout } = await execFileAsync(binary, ["describe", "--agent-dir", agentDir], { encoding: "utf8", timeout: describeTimeoutMs, maxBuffer: describeBuffer }));
+	} catch (error) {
+		return { ok: false, reason: execFailure(command, error) };
 	}
 	try {
-		const description = JSON.parse(run.stdout) as Description;
+		const description = JSON.parse(stdout) as Description;
 		if (!Array.isArray(description.tools) || !Array.isArray(description.commands)) throw new Error("not a tool and command description");
 		return { ok: true, description };
 	} catch (error) {
 		return { ok: false, reason: `${command} printed invalid output: ${describe(error)}` };
 	}
+}
+
+function execFailure(command: string, error: unknown): string {
+	const code = field(error, "code");
+	const signal = field(error, "signal");
+	const killed = field(error, "killed") === true;
+	const exited = typeof code === "number" || (typeof signal === "string" && !killed);
+	if (!exited) {
+		const reason = killed ? `timed out after ${describeTimeoutMs} ms` : describe(error);
+		return `could not run ${command}: ${reason}`;
+	}
+	const status = typeof code === "number" ? `exited with code ${code}` : `was killed by ${signal}`;
+	const detail = String(field(error, "stderr") ?? "")
+		.split("\n")
+		.map((line) => line.trim())
+		.filter(Boolean)
+		.at(-1);
+	return `${command} ${status}${detail ? `: ${detail.slice(0, 200)}` : ""}`;
 }
 
 function toolResult(result: Record<string, unknown>): AgentToolResult<unknown> {
@@ -366,10 +381,10 @@ function toolResult(result: Record<string, unknown>): AgentToolResult<unknown> {
 	return out;
 }
 
-export default function (pi: ExtensionAPI) {
+export default async function (pi: ExtensionAPI) {
 	const binary = findBinary();
 	const scoutExtension = fileURLToPath(new URL("./scout.ts", import.meta.url));
-	const described = describeBinary(binary, getAgentDir());
+	const described = await describeBinary(binary, getAgentDir());
 	let latest: ExtensionContext | undefined;
 	const live = new Map<string, ExtensionContext>();
 	const updates = new Map<string, (text: string) => void>();
