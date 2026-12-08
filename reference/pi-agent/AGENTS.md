@@ -1,5 +1,0 @@
-Substantial coding requests start the autonomous MWP workflow; clear new requests route to Research automatically. Read the user's intent in natural language and act on it without asking them to use commands:
-
-- Questions, explanations, and small localized fixes: answer or do them directly, including in a finished workflow session.
-- A substantial request or follow-up (e.g. "fix it" after an audit) outside an active stage: call `mwp_start` with a self-contained task and the entry stage that fits what is already known — `research` when facts are missing, `design` to choose a fix from existing findings, `plan` when the approach is decided, `execute` when the change is concrete. Pass the known findings/decisions as `context` for later stages.
-- Inside an active stage, a request to skip ahead, go back, redo, pause, resume, or stop the workflow: call `mwp_control`. Otherwise follow only the stage's declared inputs and finish with `mwp_handoff` and an outcome; Pi advances, finishes, or starts a recovery pass autonomously.
