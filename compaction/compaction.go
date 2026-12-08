@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/availability"
+	"github.com/sonroyaalmerol/snry-ai-logic/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/workflow"
@@ -50,16 +51,16 @@ func inStageSession(host ports.Host) bool {
 	return len(host.Session().CustomEntries(workflow.MarkerType)) > 0
 }
 
-func BeforeCompact(ctx context.Context, host ports.Host, doer quota.Doer, endpoints quota.Endpoints, ev Event) Result {
+func BeforeCompact(ctx context.Context, host ports.Host, doer quota.Doer, endpoints quota.Endpoints, models modelconfig.Compaction, ev Event) Result {
 	if ev.Reason != ReasonManual && inStageSession(host) {
 		return Result{Cancel: true}
 	}
 	if ctx.Err() != nil {
 		return cancelResult(ctx, host, ReasonAborted)
 	}
-	result, err := summarize(ctx, host, doer, endpoints, ev)
+	result, err := summarize(ctx, host, doer, endpoints, models, ev)
 	if err != nil {
-		reason := ReasonFailed
+		reason := FailedText(models)
 		var c *cancelError
 		if errors.As(err, &c) {
 			reason = c.reason
@@ -76,21 +77,21 @@ func cancelResult(ctx context.Context, host ports.Host, reason string) Result {
 	return Result{Cancel: true}
 }
 
-func summarize(ctx context.Context, host ports.Host, doer quota.Doer, endpoints quota.Endpoints, ev Event) (Result, error) {
+func summarize(ctx context.Context, host ports.Host, doer quota.Doer, endpoints quota.Endpoints, models modelconfig.Compaction, ev Event) (Result, error) {
 	current := host.Models().Current()
-	candidates := candidates(host.Models(), doer, endpoints, current)
-	selected, err := availability.ResolveModel(ctx, host, availability.RoleCompaction, Original, candidates, false)
+	candidates := candidates(host.Models(), doer, endpoints, models, current)
+	selected, err := availability.ResolveModel(ctx, host, availability.RoleCompaction, models.Original, candidates, false)
 	if err != nil {
 		return Result{}, err
 	}
 	if selected == "" {
-		return Result{}, cancelled(ReasonNoEligible)
+		return Result{}, cancelled(NoEligibleText(models))
 	}
-	id := strings.TrimPrefix(selected, Provider+"/")
-	if current != nil && strings.ToLower(current.ID) == id {
+	provider, id, _ := strings.Cut(selected, "/")
+	if current != nil && strings.ToLower(current.ID) == strings.ToLower(id) {
 		return Result{}, cancelled(ReasonAlsoPrimary)
 	}
-	model, ok := host.Models().Find(Provider, id)
+	model, ok := host.Models().Find(provider, id)
 	if !ok {
 		return Result{}, cancelled(ReasonNotRegistered)
 	}
@@ -98,7 +99,7 @@ func summarize(ctx context.Context, host ports.Host, doer quota.Doer, endpoints 
 	response, err := host.Models().Complete(ctx, request(host, model, ev))
 	if err != nil {
 		if ctx.Err() == nil && availability.AvailabilityFailure(err.Error()) {
-			if _, chooseErr := availability.ChooseReplacement(ctx, host, availability.RoleCompaction, Original, selected, candidates, availability.FailureLabel(err.Error()), true); chooseErr != nil {
+			if _, chooseErr := availability.ChooseReplacement(ctx, host, availability.RoleCompaction, models.Original, selected, candidates, availability.FailureLabel(err.Error()), true); chooseErr != nil {
 				return Result{}, chooseErr
 			}
 		}
@@ -109,27 +110,28 @@ func summarize(ctx context.Context, host ports.Host, doer quota.Doer, endpoints 
 	}
 	if response.StopReason != StopReasonStop {
 		if availability.AvailabilityFailure(response.ErrorMessage) {
-			if _, chooseErr := availability.ChooseReplacement(ctx, host, availability.RoleCompaction, Original, selected, candidates, availability.FailureLabel(response.ErrorMessage), true); chooseErr != nil {
+			if _, chooseErr := availability.ChooseReplacement(ctx, host, availability.RoleCompaction, models.Original, selected, candidates, availability.FailureLabel(response.ErrorMessage), true); chooseErr != nil {
 				return Result{}, chooseErr
 			}
 		}
-		return Result{}, cancelled(NotCompletedText(response.StopReason))
+		return Result{}, cancelled(NotCompletedText(models, response.StopReason))
 	}
 	summary := strings.TrimSpace(textContent(response.Content))
 	if summary == "" {
-		return Result{}, cancelled(ReasonEmptySummary)
+		return Result{}, cancelled(EmptySummaryText(models))
 	}
-	return Result{Summary: summary + modifiedPaths(ev.ModifiedPaths), ModelID: id, Provider: Provider, Usage: response.Usage}, nil
+	return Result{Summary: summary + modifiedPaths(ev.ModifiedPaths), ModelID: id, Provider: provider, Usage: response.Usage}, nil
 }
 
-func candidates(models ports.Models, doer quota.Doer, endpoints quota.Endpoints, current *ports.Current) []availability.Candidate {
-	candidates := availability.ModelCandidates(models, doer, endpoints, []string{Original, Alternate})
+func candidates(models ports.Models, doer quota.Doer, endpoints quota.Endpoints, cfg modelconfig.Compaction, current *ports.Current) []availability.Candidate {
+	candidates := availability.ModelCandidates(models, doer, endpoints, []string{cfg.Original, cfg.Alternate})
 	if current == nil {
 		return candidates
 	}
-	primary := Provider + "/" + strings.ToLower(current.ID)
+	primary := strings.ToLower(current.ID)
 	for i := range candidates {
-		if candidates[i].Key == primary {
+		_, id, _ := strings.Cut(candidates[i].Key, "/")
+		if strings.ToLower(id) == primary {
 			candidates[i].Availability = func(context.Context) (quota.Availability, error) {
 				return quota.Availability{Status: quota.StatusUnavailable, Detail: DetailPrimarySelected}, nil
 			}

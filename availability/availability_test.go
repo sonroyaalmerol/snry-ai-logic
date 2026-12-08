@@ -272,7 +272,12 @@ func TestModelCandidatesAndExtraCap(t *testing.T) {
 		Go:   srv.URL + "/go",
 	}
 
-	prim := PrimaryCandidates(fake.Models(), srv.Client(), endpoints, "zai/glm-5.4", "zai/glm-5.4")
+	prim := PrimaryCandidates(fake.Models(), srv.Client(), endpoints, "zai/glm-5.4", "zai/glm-5.4", []string{
+		"zai/glm-5.3-flash",
+		"zai/glm-5.4",
+		"ollama-cloud/mimo-v2.6-flash",
+		"opencode-go/mimo-v2.6-flash",
+	})
 	if len(prim) != 1+2+MaxExtraCandidates {
 		t.Fatalf("len(PrimaryCandidates) = %d, want %d", len(prim), 1+2+MaxExtraCandidates)
 	}
@@ -302,5 +307,39 @@ func TestModelCandidatesAndExtraCap(t *testing.T) {
 	na, err := noAuth[0].Availability(ctx)
 	if err != nil || na != (quota.Availability{Status: quota.StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}) {
 		t.Fatalf("noauth availability = (%+v, %v)", na, err)
+	}
+}
+
+func TestPrimaryCandidateKeysFollowPreferences(t *testing.T) {
+	available := []ports.ModelRef{
+		{Provider: "custom", ID: "x"},
+		{Provider: "zai", ID: "glm-5.3-flash"},
+		{Provider: "zai", ID: "glm-5.3-flash"},
+		{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"},
+		{Provider: "custom", ID: "y"},
+	}
+	preferences := []string{"opencode-go/mimo-v2.6-flash", "ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash"}
+	got := PrimaryCandidateKeys(available, "orig/a", "cur/b", preferences)
+	want := []string{"orig/a", "cur/b", "ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash", "custom/x", "custom/y"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("PrimaryCandidateKeys = %q, want %q", got, want)
+	}
+
+	got = PrimaryCandidateKeys(available, "orig/a", "orig/a", nil)
+	want = []string{"orig/a", "orig/a", "custom/x", "zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash", "custom/y"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("PrimaryCandidateKeys without preferences = %q, want %q", got, want)
+	}
+
+	many := make([]ports.ModelRef, 0, MaxExtraCandidates+5)
+	for i := range MaxExtraCandidates + 5 {
+		many = append(many, ports.ModelRef{Provider: "custom", ID: fmt.Sprintf("m-%02d", i)})
+	}
+	got = PrimaryCandidateKeys(many, "orig/a", "cur/b", nil)
+	if len(got) != 2+MaxExtraCandidates {
+		t.Fatalf("len(PrimaryCandidateKeys) = %d, want %d", len(got), 2+MaxExtraCandidates)
+	}
+	if got[0] != "orig/a" || got[1] != "cur/b" || got[2] != "custom/m-00" || got[len(got)-1] != fmt.Sprintf("custom/m-%02d", MaxExtraCandidates-1) {
+		t.Fatalf("PrimaryCandidateKeys cap = %q", got)
 	}
 }

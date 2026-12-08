@@ -39,7 +39,7 @@ func (r *Runner) Run(_ context.Context, name string, args []string, opts worker.
 		return result, err
 	}
 	if onLine != nil {
-		for _, line := range strings.Split(result.Stdout, "\n") {
+		for line := range strings.SplitSeq(result.Stdout, "\n") {
 			if line != "" {
 				onLine(line)
 			}

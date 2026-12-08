@@ -12,7 +12,7 @@ import type {
 	ToolCallEventResult,
 	ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import type { Api, AssistantMessage, CacheRetention, Message, ModelsApiStreamOptions, ThinkingLevel, Usage } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, CacheRetention, ClassifierContext, Message, ModelsApiStreamOptions, ThinkingLevel, Usage } from "@earendil-works/pi-ai";
 import { uuidv7 } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import type { TSchema } from "typebox";
@@ -319,12 +319,18 @@ function commandContext(ctx: ExtensionContext): ExtensionCommandContext {
 	return ctx as ExtensionCommandContext;
 }
 
-function describeBinary(binary: string): Described {
-	const command = `"${binary} describe"`;
-	const run = spawnSync(binary, ["describe"], { encoding: "utf8", timeout: describeTimeoutMs, maxBuffer: describeBuffer });
+function describeBinary(binary: string, agentDir: string): Described {
+	const command = `"${binary} describe --agent-dir ${agentDir}"`;
+	const run = spawnSync(binary, ["describe", "--agent-dir", agentDir], { encoding: "utf8", timeout: describeTimeoutMs, maxBuffer: describeBuffer });
 	if (run.error) return { ok: false, reason: `could not run ${command}: ${run.error.message}` };
 	if (run.status !== 0) {
-		return { ok: false, reason: `${command} ${run.status === null ? `was killed by ${run.signal ?? "a signal"}` : `exited with code ${run.status}`}` };
+		const detail = run.stderr
+			.split("\n")
+			.map((line) => line.trim())
+			.filter(Boolean)
+			.at(-1);
+		const status = run.status === null ? `was killed by ${run.signal ?? "a signal"}` : `exited with code ${run.status}`;
+		return { ok: false, reason: `${command} ${status}${detail ? `: ${detail.slice(0, 200)}` : ""}` };
 	}
 	try {
 		const description = JSON.parse(run.stdout) as Description;
@@ -345,7 +351,7 @@ function toolResult(result: Record<string, unknown>): AgentToolResult<unknown> {
 export default function (pi: ExtensionAPI) {
 	const binary = findBinary();
 	const scoutExtension = fileURLToPath(new URL("./scout.ts", import.meta.url));
-	const described = describeBinary(binary);
+	const described = describeBinary(binary, getAgentDir());
 	let latest: ExtensionContext | undefined;
 	const live = new Map<string, ExtensionContext>();
 	const updates = new Map<string, (text: string) => void>();
@@ -476,6 +482,19 @@ export default function (pi: ExtensionAPI) {
 				const model = ctx.modelRegistry.find(provider, id);
 				return { model: model ? { provider: model.provider, id: model.id } : { provider, id }, ok: model !== undefined };
 			}
+			case "models.info": {
+				const model = ctx.modelRegistry.find(text(params.provider), text(params.id));
+				return {
+					info: {
+						costIn: number(model?.cost?.input, 0),
+						costOut: number(model?.cost?.output, 0),
+						cacheRead: number(model?.cost?.cacheRead, 0),
+						contextWindow: number(model?.contextWindow, 0),
+						maxTokens: number(model?.maxTokens, 0),
+					},
+					ok: model !== undefined,
+				};
+			}
 			case "models.setModel": {
 				const model = ctx.modelRegistry.find(text(field(params.model, "provider")), text(field(params.model, "id")));
 				return model ? await pi.setModel(model) : false;
@@ -515,6 +534,16 @@ export default function (pi: ExtensionAPI) {
 					content: response.content.map((block) => (block.type === "text" ? { type: "text", text: block.text } : { type: block.type })),
 					usage: response.usage,
 				};
+			}
+			case "models.classify": {
+				const provider = text(field(params.model, "provider"));
+				const id = text(field(params.model, "id"));
+				const model = ctx.modelRegistry.findOfType("classifier", provider, id);
+				if (!model) return { stopReason: "error", errorMessage: "classifier model not found" };
+				const state = isRecord(params.state) ? params.state : {};
+				const questions = isRecord(params.questions) ? params.questions : {};
+				const response = await ctx.modelRegistry.classify(model, { state, questions } as ClassifierContext, { signal });
+				return { answers: response.answers, stopReason: response.stopReason, errorMessage: response.errorMessage };
 			}
 			case "tools.all":
 				return pi.getAllTools().map((tool) => tool.name);

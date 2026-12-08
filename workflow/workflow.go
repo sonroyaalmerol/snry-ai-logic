@@ -128,9 +128,9 @@ func JumpProblem(cur, target int, brief *string) string {
 	return ""
 }
 
-func BindStageWorker(marker ports.Marker, params *WorkerParams) *Block {
+func BindStageWorker(marker ports.Marker, params *WorkerParams, isReviewTier func(string) bool) *Block {
 	if marker.Stage == StageExecute {
-		if params.Stage != nil || params.ReviewPaths != nil || (params.Model != nil && (*params.Model == "hydrogen" || *params.Model == "carbon")) {
+		if params.Stage != nil || params.ReviewPaths != nil || (params.Model != nil && isReviewTier != nil && isReviewTier(*params.Model)) {
 			return &Block{Block: true, Reason: ErrExecuteWorkerReview}
 		}
 		params.RunID = nil

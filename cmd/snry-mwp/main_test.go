@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/engine"
+	"github.com/sonroyaalmerol/snry-ai-logic/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/rpc"
 	"github.com/sonroyaalmerol/snry-ai-logic/worker"
 )
@@ -24,6 +25,8 @@ const (
 	killWait   = 10 * time.Second
 	rpcTimeout = 30 * time.Second
 )
+
+const goldenDescribe = "../../engine/testdata/describe-default.json"
 
 type output struct {
 	Stdout string
@@ -51,6 +54,7 @@ func TestVersion(t *testing.T) {
 func TestUsageErrors(t *testing.T) {
 	bin := build(t)
 	scoutArgs := "snry-mwp: " + ErrScoutArgs + "\n\n"
+	describeArgs := "snry-mwp: " + ErrDescribeArgs + "\n\n"
 	cases := []struct {
 		args []string
 		want string
@@ -59,7 +63,11 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"bogus"}, "snry-mwp: unknown command \"bogus\"\n\n"},
 		{[]string{cmdServe, "x"}, "snry-mwp: serve takes no arguments\n\n"},
 		{[]string{cmdVersion, "x"}, "snry-mwp: version takes no arguments\n\n"},
-		{[]string{cmdDescribe, "x"}, "snry-mwp: describe takes no arguments\n\n"},
+		{[]string{cmdDescribe, "x"}, describeArgs},
+		{[]string{cmdDescribe, flagAgentDir}, describeArgs},
+		{[]string{cmdDescribe, flagAgentDir, ""}, describeArgs},
+		{[]string{cmdDescribe, flagAgentDir, "dir", "x"}, describeArgs},
+		{[]string{cmdDescribe, "--other", "dir"}, describeArgs},
 		{[]string{cmdScout}, scoutArgs},
 		{[]string{cmdScout, scoutFiles}, scoutArgs},
 		{[]string{cmdScout, scoutFiles, `{"query":"x"}`, "y"}, scoutArgs},
@@ -82,24 +90,63 @@ func TestUsageErrors(t *testing.T) {
 }
 
 func TestDescribe(t *testing.T) {
-	got := runBin(t, build(t), "", cmdDescribe)
-	if got.Code != exitOK || got.Stderr != "" {
-		t.Fatalf("snry-mwp describe = %+v, want exit %d and no stderr", got, exitOK)
+	golden, err := os.ReadFile(goldenDescribe)
+	must(t, err)
+	bin := build(t)
+	empty := t.TempDir()
+	for name, args := range map[string][]string{
+		"without args":            {cmdDescribe},
+		"with an empty agent dir": {cmdDescribe, flagAgentDir, empty},
+	} {
+		got := runBin(t, bin, "", args...)
+		if got.Code != exitOK || got.Stderr != "" {
+			t.Fatalf("snry-mwp %s = %+v, want exit %d and no stderr", name, got, exitOK)
+		}
+		if got.Stdout != string(golden) {
+			t.Fatalf("snry-mwp describe %s = %q, want the golden file %s", name, got.Stdout, goldenDescribe)
+		}
 	}
 	var desc engine.Description
-	if err := json.Unmarshal([]byte(got.Stdout), &desc); err != nil {
-		t.Fatalf("describe printed %q: %v", got.Stdout, err)
+	if err := json.Unmarshal(golden, &desc); err != nil {
+		t.Fatalf("golden describe is not json: %v", err)
 	}
-	want := engine.Describe()
-	if !reflect.DeepEqual(desc, want) || !strings.HasSuffix(got.Stdout, "}\n") {
-		t.Fatalf("describe = %s, want %+v and one trailing newline", got.Stdout, want)
+	want := engine.Describe(modelconfig.Default())
+	if !reflect.DeepEqual(desc, want) || !strings.HasSuffix(string(golden), "}\n") {
+		t.Fatalf("describe = %s, want %+v and one trailing newline", golden, want)
 	}
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
 	encoder.SetEscapeHTML(false)
 	must(t, encoder.Encode(want))
-	if got.Stdout != buf.String() {
-		t.Fatalf("describe = %q, want %q", got.Stdout, buf.String())
+	if string(golden) != buf.String() {
+		t.Fatalf("describe = %q, want %q", golden, buf.String())
+	}
+}
+
+func TestDescribeAgentDir(t *testing.T) {
+	bin := build(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, modelconfig.FileName)
+	must(t, os.WriteFile(path, []byte(`{"scouts":[]}`), 0o600))
+	got := runBin(t, bin, "", cmdDescribe, flagAgentDir, dir)
+	if got.Code != exitFail || got.Stdout != "" || got.Stderr != "mwp-models.json: scouts must not be empty\n" {
+		t.Fatalf("describe with an invalid file = %+v, want exit %d, no stdout and the reason on stderr", got, exitFail)
+	}
+	must(t, os.WriteFile(path, []byte(`{"scouts":[{"alias":"zz","model":"zai/custom-flash","providerLabel":"Z.ai","label":"Custom"}]}`), 0o600))
+	got = runBin(t, bin, "", cmdDescribe, flagAgentDir, dir)
+	if got.Code != exitOK || got.Stderr != "" || !strings.HasSuffix(got.Stdout, "}\n") {
+		t.Fatalf("describe with a custom file = %+v", got)
+	}
+	for _, want := range []string{`"enum":["hydrogen","carbon","zz"]`, "Z.ai Custom first", "request zz (Z.ai). Review: hydrogen (default) or carbon"} {
+		if !strings.Contains(got.Stdout, want) {
+			t.Fatalf("describe with a custom file lacks %q: %s", want, got.Stdout)
+		}
+	}
+	if strings.Contains(got.Stdout, `"glm"`) {
+		t.Fatalf("describe with a custom scout chain still lists the default scouts: %s", got.Stdout)
+	}
+	if plain := runBin(t, bin, dir, cmdDescribe); plain.Code != exitOK || strings.Contains(plain.Stdout, `"zz"`) {
+		t.Fatalf("describe without --agent-dir must ignore the current directory: %+v", plain)
 	}
 }
 

@@ -36,13 +36,6 @@ const (
 
 var Roles = []Role{RolePrimary, RoleResearch, RoleReview, RoleCompaction}
 
-var Preferences = []string{
-	"zai/glm-5.3-flash",
-	"zai/glm-5.4",
-	"ollama-cloud/mimo-v2.6-flash",
-	"opencode-go/mimo-v2.6-flash",
-}
-
 func ValidRole(role Role) bool {
 	return slices.Contains(Roles, role)
 }
@@ -256,7 +249,7 @@ func ModelCandidates(models ports.Models, doer quota.Doer, endpoints quota.Endpo
 	return out
 }
 
-func PrimaryCandidateKeys(available []ports.ModelRef, original, current string) []string {
+func PrimaryCandidateKeys(available []ports.ModelRef, original, current string, preferences []string) []string {
 	var uniqueAvail []string
 	hasKey := make(map[string]bool, len(available))
 	for _, m := range available {
@@ -267,14 +260,14 @@ func PrimaryCandidateKeys(available []ports.ModelRef, original, current string) 
 		}
 	}
 	keys := []string{original, current}
-	for _, pref := range Preferences {
+	for _, pref := range preferences {
 		if hasKey[pref] {
 			keys = append(keys, pref)
 		}
 	}
 	extraCount := 0
 	for _, k := range uniqueAvail {
-		if slices.Contains(Preferences, k) {
+		if slices.Contains(preferences, k) {
 			continue
 		}
 		keys = append(keys, k)
@@ -286,12 +279,12 @@ func PrimaryCandidateKeys(available []ports.ModelRef, original, current string) 
 	return keys
 }
 
-func PrimaryCandidates(models ports.Models, doer quota.Doer, endpoints quota.Endpoints, original, current string) []Candidate {
+func PrimaryCandidates(models ports.Models, doer quota.Doer, endpoints quota.Endpoints, original, current string, preferences []string) []Candidate {
 	var avail []ports.ModelRef
 	if models != nil {
 		avail = models.Available()
 	}
-	return ModelCandidates(models, doer, endpoints, PrimaryCandidateKeys(avail, original, current))
+	return ModelCandidates(models, doer, endpoints, PrimaryCandidateKeys(avail, original, current, preferences))
 }
 
 func ChooseReplacement(

@@ -6,60 +6,11 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/availability"
+	"github.com/sonroyaalmerol/snry-ai-logic/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/quota"
+	"github.com/sonroyaalmerol/snry-ai-logic/router"
 )
-
-const (
-	AntigravityImplementer = "antigravity/gemini-4-carbon-medium"
-
-	ScoutGLM  = "zai/glm-5.3-flash"
-	ScoutMimo = "ollama-cloud/mimo-v2.6-flash"
-	ScoutGo   = "opencode-go/mimo-v2.6-flash"
-
-	AgyTierHydrogen = "hydrogen"
-	AgyTierCarbon   = "carbon"
-
-	AgyModelHydrogen = "gemini-4-hydrogen-low"
-	AgyModelCarbon   = "gemini-4-carbon-medium"
-)
-
-var ScoutChain = []string{
-	ScoutGLM,
-	ScoutMimo,
-	ScoutGo,
-}
-
-var Implementers = []string{
-	AntigravityImplementer,
-	"zai/glm-5.4",
-	"ollama-cloud/kimi-k2.7-code",
-	"opencode-go/deepseek-v4.1-flash",
-}
-
-func AgyModel(tier string) (string, bool) {
-	switch tier {
-	case AgyTierHydrogen:
-		return AgyModelHydrogen, true
-	case AgyTierCarbon:
-		return AgyModelCarbon, true
-	default:
-		return "", false
-	}
-}
-
-func ScoutModel(route quota.Route) (string, bool) {
-	switch route {
-	case quota.RouteGLM:
-		return ScoutGLM, true
-	case quota.RouteMimo:
-		return ScoutMimo, true
-	case quota.RouteGo:
-		return ScoutGo, true
-	default:
-		return "", false
-	}
-}
 
 func ProviderOf(key string) string {
 	provider, _, _ := strings.Cut(key, "/")
@@ -86,48 +37,71 @@ type ImplementerChoice struct {
 	Notes []string
 }
 
+type PickOptions struct {
+	Stage  string
+	Prompt string
+	Router func(ctx context.Context, stage, prompt string, keys []string) router.Decision
+	Demote map[string]bool
+}
+
 func PickImplementer(
 	ctx context.Context,
+	cfg modelconfig.Config,
 	models ports.Models,
 	doer quota.Doer,
 	endpoints quota.Endpoints,
 	skip map[string]bool,
 	gemini GeminiCheck,
 ) (ImplementerChoice, error) {
-	notes := []string{}
-	var hasAntigravity bool
-	var fallbackKeys []string
-	for _, key := range Implementers {
-		if skip[ProviderOf(key)] {
-			continue
-		}
-		if key == AntigravityImplementer {
-			hasAntigravity = true
-			continue
-		}
-		fallbackKeys = append(fallbackKeys, key)
-	}
+	return PickImplementerWith(ctx, cfg, models, doer, endpoints, skip, gemini, PickOptions{})
+}
 
-	var candidates []availability.Candidate
-	if hasAntigravity {
-		if gemini != nil {
-			candidates = append(candidates, availability.Candidate{
-				Key:          AntigravityImplementer,
-				Availability: gemini,
-			})
-		} else {
-			candidates = append(candidates, availability.Candidate{
-				Key: AntigravityImplementer,
-				Availability: func(context.Context) (quota.Availability, error) {
-					return quota.Availability{
-						Status: quota.StatusUnavailable,
-						Detail: DetailGeminiCheckUnavailable,
-					}, nil
-				},
-			})
+func PickImplementerWith(
+	ctx context.Context,
+	cfg modelconfig.Config,
+	models ports.Models,
+	doer quota.Doer,
+	endpoints quota.Endpoints,
+	skip map[string]bool,
+	gemini GeminiCheck,
+	opts PickOptions,
+) (ImplementerChoice, error) {
+	notes := []string{}
+	var order []string
+	var fallbackKeys []string
+	seen := make(map[string]bool, len(cfg.Implementers))
+	for _, key := range cfg.Implementers {
+		if seen[key] || skip[ProviderOf(key)] {
+			continue
+		}
+		seen[key] = true
+		order = append(order, key)
+		if !cfg.IsAntigravity(key) {
+			fallbackKeys = append(fallbackKeys, key)
 		}
 	}
-	candidates = append(candidates, availability.ModelCandidates(models, doer, endpoints, fallbackKeys)...)
+	if opts.Router != nil {
+		decision := opts.Router(ctx, opts.Stage, opts.Prompt, order)
+		order = router.ApplyOrder(order, decision, opts.Demote)
+		merged := make([]string, 0, len(decision.Notes)+len(notes))
+		merged = append(merged, decision.Notes...)
+		notes = append(merged, notes...)
+	}
+	byKey := make(map[string]availability.Candidate, len(fallbackKeys))
+	for _, candidate := range availability.ModelCandidates(models, doer, endpoints, fallbackKeys) {
+		byKey[candidate.Key] = candidate
+	}
+	candidates := make([]availability.Candidate, 0, len(order))
+	for _, key := range order {
+		if cfg.IsAntigravity(key) {
+			candidates = append(candidates, antigravityCandidate(key, gemini))
+			continue
+		}
+		if candidate, ok := byKey[key]; ok {
+			candidates = append(candidates, candidate)
+			delete(byKey, key)
+		}
+	}
 
 	for _, candidate := range candidates {
 		avail, err := candidate.Availability(ctx)
@@ -140,4 +114,19 @@ func PickImplementer(
 		notes = append(notes, fmt.Sprintf("%s: %s", candidate.Key, avail.Detail))
 	}
 	return ImplementerChoice{Model: "", Notes: notes}, nil
+}
+
+func antigravityCandidate(key string, gemini GeminiCheck) availability.Candidate {
+	if gemini != nil {
+		return availability.Candidate{Key: key, Availability: gemini}
+	}
+	return availability.Candidate{
+		Key: key,
+		Availability: func(context.Context) (quota.Availability, error) {
+			return quota.Availability{
+				Status: quota.StatusUnavailable,
+				Detail: DetailGeminiCheckUnavailable,
+			}, nil
+		},
+	}
 }

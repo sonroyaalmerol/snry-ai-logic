@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/quota"
+	"github.com/sonroyaalmerol/snry-ai-logic/router"
 	"github.com/sonroyaalmerol/snry-ai-logic/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/worker"
 )
@@ -18,6 +20,7 @@ type Config struct {
 	ScoutExtension  string
 	OllamaExtension string
 	Endpoints       quota.Endpoints
+	Models          modelconfig.Config
 }
 
 type Update = worker.Update
@@ -89,6 +92,7 @@ type Engine struct {
 	store    runstore.Store
 	agy      *worker.AgyWorker
 	impl     *worker.ImplementWorker
+	retry    *router.Escalator
 
 	mu           sync.Mutex
 	queued       *queuedTask
@@ -99,6 +103,7 @@ type Engine struct {
 }
 
 func New(host ports.Host, runner worker.Runner, doer quota.Doer, cfg Config) *Engine {
+	cfg.Models = cfg.Models.OrDefault()
 	agentDir := cfg.AgentDir
 	if agentDir == "" && host != nil {
 		agentDir = host.Env().AgentDir()
@@ -119,7 +124,9 @@ func New(host ports.Host, runner worker.Runner, doer quota.Doer, cfg Config) *En
 			PiBinary:        cfg.PiBinary,
 			ScoutExtension:  cfg.ScoutExtension,
 			OllamaExtension: cfg.OllamaExtension,
+			Models:          cfg.Models,
 		},
+		Escalator: router.NewEscalator(),
 	}
 	return &Engine{
 		host:     host,
@@ -130,16 +137,17 @@ func New(host ports.Host, runner worker.Runner, doer quota.Doer, cfg Config) *En
 		store:    deps.Store,
 		agy:      worker.NewAgyWorker(deps),
 		impl:     worker.NewImplementWorker(deps),
+		retry:    deps.Escalator,
 		nudges:   map[string]int{},
 	}
 }
 
-func Describe() Description {
-	return Description{Tools: toolSpecs(), Commands: commandSpecs()}
+func Describe(models modelconfig.Config) Description {
+	return Description{Tools: toolSpecs(models.OrDefault()), Commands: commandSpecs()}
 }
 
 func (e *Engine) Describe() Description {
-	return Describe()
+	return Describe(e.cfg.Models)
 }
 
 func (e *Engine) Execute(ctx context.Context, tool, callID string, params json.RawMessage, onUpdate Update) (ToolResult, error) {

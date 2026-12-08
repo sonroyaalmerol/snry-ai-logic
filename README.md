@@ -10,8 +10,10 @@ ported from, and `docs/guardrails-mapping.md` maps every assertion of the origin
 
 Behavior is preserved exactly: the workflow is fully autonomous, the only operator
 dialog is the model replacement picker, failed model requests are never retried
-automatically, timeouts are not quota failures, and all user-visible strings, model
-ids, timeouts and file formats are unchanged.
+automatically, timeouts are not quota failures, and all user-visible strings, default
+model ids, timeouts and file formats are unchanged. Model ids are no longer hardcoded:
+they come from one configuration, `<agentDir>/mwp-models.json`, whose defaults are the
+ids the original extensions used (see [Model configuration](#model-configuration)).
 
 ## Layout
 
@@ -21,16 +23,17 @@ ids, timeouts and file formats are unchanged.
 | `ports/portstest/` | In-memory fake host for tests, with scriptable `SelectFn`, `CompleteFn`, `FindFn`, `AvailableFn`, `APIKeyFn`, `NewSessionFn`, a settable idle flag, UI flag, cwd and model, and records of every call. |
 | `workflow/` | Stage machine: stage names and folders, outcomes, `PlanTransition` (advance, finish, recover, escalate with `MaxRecoveries = 2`), `HandoffProblem`, `JumpProblem`, `BindStageWorker`, `ShouldStartWorkflow`, status and nudge texts. |
 | `runstore/` | Run directory `runs/run-XXXXXX/`: `state.json` (0600, atomic), `advance.lock` (`O_EXCL`), notes (`prior.md`, `overrides.md`, `recovery-<n>.md`), handoffs (16 KiB cap), `Kickoff`, `StageReadProblem`, `StageMarker`, worker receipts, `ResearchInputs`. |
-| `quota/` | Quota endpoints and parsing (`QuotaHeadroom`, 5% minimum), `SelectScout` with the scout chain order, `GeminiQuota` via `agy usage --json`. HTTP goes through the `Doer` interface. |
-| `routing/` | `ScoutChain`, `Implementers`, `AgyModel`, `ImplementerPrompt`, `PickImplementer` (Antigravity first when Gemini quota allows, then the fallback chain). |
+| `quota/` | Quota endpoints and parsing (`QuotaHeadroom`, 5% minimum), `SelectScout` with the quota-route order, `GeminiQuota` via `agy usage --json`, `RouteForProvider` (the three metered providers: `zai`, `ollama-cloud`, `opencode-go`). HTTP goes through the `Doer` interface. |
+| `modelconfig/` | The single source of model ids: `Config` (`scouts`, `implementers`, the `antigravity` provider and tiers, `reviewer`, `compaction`, `preferences`), `Default()`, `Load(agentDir, models)`, `Validate()` and the alias and key helpers (`ScoutByAlias`, `TierByAlias`, `ModelAliases`, `ScoutKeys`, `AntigravityKey`, `IsAntigravity`). Standard library only; every other package takes the config from here. |
+| `routing/` | `ImplementerPrompt`, `ProviderOf`, `PickImplementer` (the configured implementer chain in order: the Antigravity entry first when Gemini quota allows, then the rest). |
 | `availability/` | Replacement policy: roles `primary`, `research`, `review`, `compaction`; `mwp-<role>-replacement.json`; `ChooseReplacement`, `ResolveModel`, failure classification, 2-minute cooldown, `ModelCandidates` with at most 16 extra candidates. |
 | `worker/` | `Runner` (`ExecRunner` streams lines, SIGTERM then SIGKILL, honors `maxBuffer`), activity parsing for `pi --mode json` and `agy stream-json` events, the `mwp-workers` widget and activity logs, worker artifacts, citation verification, `ReviewDiff`, scout `files`/`search`/`read`, `AgyWorker`, `ImplementWorker`. Scouts and fallback implementers run the `pi` CLI headless with `adapters/pi/scout.ts` as their only extension; Antigravity runs through `agy`. |
-| `compaction/` | `BeforeCompact`: automatic compaction is cancelled inside a stage session; a manual `/compact` is summarized by `zai/glm-5.3-flash` (or `zai/glm-5.4`), never by the primary model. |
-| `engine/` | Composes everything behind one `Engine`: event handlers (`OnSessionStart`, `OnInput`, `OnToolCall`, `OnAgentEnd`, `OnAgentSettled`, `OnBeforeCompact`), `Execute` for the five tools, `RunCommand` for the eight commands, and `Describe` with the JSON Schemas. |
+| `compaction/` | `BeforeCompact`: automatic compaction is cancelled inside a stage session; a manual `/compact` is summarized by the configured dedicated compaction models (default `zai/glm-5.3-flash`, then `zai/glm-5.4`), never by the primary model. |
+| `engine/` | Composes everything behind one `Engine`: event handlers (`OnSessionStart`, `OnInput`, `OnToolCall`, `OnAgentEnd`, `OnAgentSettled`, `OnBeforeCompact`), `Execute` for the five tools, `RunCommand` for the eight commands, and `Describe(models)` with the JSON Schemas and descriptions rendered from the model configuration. |
 | `rpc/` | NDJSON JSON-RPC 2.0 `Conn`, the `Server` the adapter calls, and `RemoteHost`, which implements `ports.Host` by calling back into the adapter. `rpc/rpctest` is a Go fake adapter for tests. |
-| `cmd/snry-mwp/` | The binary: `serve`, `describe`, `scout files`, `scout search`, `scout read`, `version`. |
-| `adapters/pi/` | The Pi adapter: `index.ts` (events, tools, commands, host callbacks), `scout.ts` (the three scout tools for spawned scout processes), `bin.ts` (binary lookup), `package.json`, tests. |
-| `workflows/mwp/` | The stage contracts, byte-identical to the snapshot: `CONTEXT.md`, `stages/*/CONTEXT.md`, `workers/{discover,review}.md`. |
+| `cmd/snry-mwp/` | The binary: `serve`, `describe [--agent-dir DIR]`, `scout files`, `scout search`, `scout read`, `router import`, `router refresh`, `version`. |
+| `adapters/pi/` | The Pi adapter: `index.ts` (events, tools, commands, host callbacks; runs `snry-mwp describe --agent-dir <agentDir>` once at load), `scout.ts` (the three scout tools for spawned scout processes), `bin.ts` (binary lookup), `package.json`, tests. |
+| `workflows/mwp/` | The stage contracts: `CONTEXT.md`, `stages/*/CONTEXT.md`, `workers/{discover,review}.md`. They name no models; apart from the sentences that used to name models they are byte-identical to the snapshot. |
 | `reference/pi-agent/` | Read-only snapshot of `~/.pi/agent` sources. Never edit; never executed. |
 | `docs/guardrails-mapping.md` | `guardrails.mjs` line → Go test. |
 
@@ -84,11 +87,24 @@ go build -o bin/snry-mwp ./cmd/snry-mwp
 ```
 
 `snry-mwp serve` speaks NDJSON JSON-RPC 2.0 on stdin and stdout until EOF, one
-frame per line, diagnostics on stderr. `snry-mwp describe` prints the five tools and
-eight commands as JSON without needing an agent directory; the adapter runs it once
-at load time to register them. `snry-mwp scout files|search|read '<json>'` runs one
-scout tool in the current directory and prints the tool text; `adapters/pi/scout.ts`
-shells out to it for the scout processes the core spawns.
+frame per line, diagnostics on stderr. `snry-mwp describe [--agent-dir DIR]` prints
+the five tools and eight commands as JSON, for the models in `DIR/mwp-models.json`
+or for the default models without the flag; the adapter runs it once at load time,
+with Pi's agent directory, to register them. An invalid file prints the reason to
+stderr and exits 1, and any other argument is a usage error. `snry-mwp
+scout files|search|read '<json>'` runs one scout tool in the current directory and
+prints the tool text; `adapters/pi/scout.ts` shells out to it for the scout
+processes the core spawns. `snry-mwp router refresh --agent-dir DIR [--site URL |
+--url URL [--categories-url URL]]` reads the leaderboard page (default
+`https://livebench.ai/`), takes the newest release listed in its script, downloads
+`data/<release>/table.csv` and `categories.json` (falling back to older releases
+when a table is missing), averages the columns into the category scores the router
+ranks on (`long_agentic`, `reasoning`, `coding`, `browser`, `data_analysis`,
+`research`, `design`), and writes `DIR/mwp-livebench.json`; `--url` fetches one
+explicit table instead. `router
+import --agent-dir DIR --csv FILE [--categories FILE] [--release DATE]` does the
+same from local files. Both keep the `prices` already in the snapshot and exit 1
+without writing on bad input.
 
 The adapter finds the binary through `SNRY_MWP_BIN`, then `../../bin/snry-mwp`
 relative to `adapters/pi/`, then `snry-mwp` on `PATH`.
@@ -101,8 +117,8 @@ Adapter → core, requests (`Server.Dispatch`):
 
 | Method | Params → result |
 |---|---|
-| `init` | `{agentDir, piBinary?, scoutExtension?, ollamaExtension?}` → `{protocol: 1, version}`. Once per process; `agentDir` is required. The adapter sends `agentDir` and the path of its own `scout.ts`; `piBinary` defaults to `pi` and `ollamaExtension` to `<agentDir>/git/github.com/fgrehm/pi-ollama-cloud/index.ts`. |
-| `describe` | → `{tools: [...], commands: [...]}` (5 tools, 8 commands). Requires `init`. |
+| `init` | `{agentDir, piBinary?, scoutExtension?, ollamaExtension?, models?}` → `{protocol: 1, version}`. Once per process; `agentDir` is required. The adapter sends `agentDir` and the path of its own `scout.ts`; `piBinary` defaults to `pi` and `ollamaExtension` to `<agentDir>/git/github.com/fgrehm/pi-ollama-cloud/index.ts`. `models` is an optional `mwp-models.json` object applied on top of the file; the adapter does not send it. An invalid `models` or `mwp-models.json` returns `-32602` and leaves the server uninitialised. |
+| `describe` | → `{tools: [...], commands: [...]}` (5 tools, 8 commands) for the models `init` resolved. Requires `init`. |
 | `event.session_start` | `{ctx}` → `null`. |
 | `event.input` | `{ctx, text, source, hasImages}` → `{}`, `{action: "handled"}`, `{action: "transform", text}` or `{action: "handled", sendAfter: {text, opts}}`. The adapter sends `sendAfter` after the handler returns. |
 | `event.tool_call` | `{ctx, toolName, input}` → `{}`, `{block: true, reason}` or `{input}`, which the adapter writes onto `event.input` in place. |
@@ -119,7 +135,7 @@ Core → adapter, requests (`RemoteHost`):
 |---|---|
 | UI | `ui.notify {level, message}`, `ui.setStatus {key, text}`, `ui.setWidget {key, lines}`, `ui.select {title, options}` → `{selected, ok}`, `ui.editor {title, content}`, `ui.hasUI` → `bool` |
 | Session | `session.sessionId`, `session.cwd`, `session.isIdle`, `session.waitForIdle`, `session.customEntries {type}`, `session.lastAssistantStop`, `session.appendEntry {type, data}`, `session.sendUserMessage {text, opts}`, `session.newSession {entries, setupId?, send?}` → `{cancelled}` |
-| Models | `models.current`, `models.find {provider, id}` → `{model, ok}`, `models.setModel {model}` → `bool`, `models.setThinking {level}`, `models.available`, `models.apiKey {provider}`, `models.complete {CompleteRequest fields}` → `CompleteResponse` |
+| Models | `models.current`, `models.find {provider, id}` → `{model, ok}`, `models.setModel {model}` → `bool`, `models.setThinking {level}`, `models.available`, `models.apiKey {provider}`, `models.complete {CompleteRequest fields}` → `CompleteResponse`, `models.classify {model, state, questions}` → `{answers, stopReason, errorMessage}` |
 | Tools | `tools.all`, `tools.active`, `tools.setActive {names}` |
 | Env | `env.agentDir` → string, `env.now` → Unix milliseconds, `env.newId` → string |
 
@@ -157,7 +173,8 @@ session; an error propagates back to Pi. Each `setupId` is single-use.
 
 ### When the core is down
 
-If `describe` fails or the core process exits, the adapter notifies once, blocks
+If `describe` fails (for example on an invalid `mwp-models.json`; the notice carries
+the reason) or the core process exits, the adapter notifies once, blocks
 `tool_call` in sessions that carry an `mwp-stage` entry, passes `input` through,
 cancels compaction, and never respawns the core until Pi restarts or reloads.
 
@@ -184,15 +201,127 @@ cp -r adapters/pi "$DEST/adapters/pi"
   every kickoff) and `<agentDir>/workflows/mwp/workers/{discover,review}.md`
   (embedded in staged worker prompts). Copy this repo's `workflows/mwp/` there:
   `cp -r workflows/mwp/{CONTEXT.md,stages,workers} <agentDir>/workflows/mwp/`.
+- Models: optional `<agentDir>/mwp-models.json`. Without it the defaults apply, the
+  models the original extensions hardcoded; see
+  [Model configuration](#model-configuration).
 
 `<agentDir>` is Pi's agent directory (`PI_CODING_AGENT_DIR`, default `~/.pi/agent`),
-passed by the adapter in `init`.
+passed by the adapter in `init` and given to `describe --agent-dir`.
+
+## Model configuration
+
+No model id is hardcoded outside `modelconfig.Default()`. The engine, the workers,
+compaction, availability and the `describe` schemas all read one
+`modelconfig.Config`, resolved in this order. Each layer replaces whole top-level
+keys of the layer below it; nothing is merged inside arrays or objects.
+
+1. The defaults (`modelconfig.Default()`), the models the original extensions
+   hardcoded.
+2. `<agentDir>/mwp-models.json`, when it exists. A missing file is not an error; any
+   other read error is.
+3. The `models` object of the `init` params, when the caller sends one. The Pi adapter
+   does not.
+
+The adapter runs `snry-mwp describe --agent-dir <agentDir>` at load time and the core
+runs the same resolution in `init`, so the registered tool schema (the `agy_worker`
+`model` enum and its descriptions) and the runtime follow the same file. The file is
+the operator-facing source; `init.models` is for embedding and tests. If both are
+used and differ, the schema `describe` printed and the runtime disagree.
+
+The defaults, which show every key of the file (all optional):
+
+```json
+{
+  "scouts": [
+    {"alias": "glm", "model": "zai/glm-5.3-flash", "providerLabel": "Z.ai", "label": "GLM Flash"},
+    {"alias": "mimo", "model": "ollama-cloud/mimo-v2.6-flash", "providerLabel": "Ollama"},
+    {"alias": "go", "model": "opencode-go/mimo-v2.6-flash", "providerLabel": "OpenCode Go"}
+  ],
+  "implementers": [
+    "antigravity/gemini-4-carbon-medium",
+    "zai/glm-5.4",
+    "ollama-cloud/kimi-k2.7-code",
+    "opencode-go/deepseek-v4.1-flash"
+  ],
+  "antigravity": {
+    "provider": "antigravity",
+    "tiers": [
+      {"alias": "hydrogen", "model": "gemini-4-hydrogen-low"},
+      {"alias": "carbon", "model": "gemini-4-carbon-medium"}
+    ]
+  },
+  "reviewer": {"model": "zai/glm-5.4", "providerLabel": "Z.ai", "label": "GLM-5.4"},
+  "compaction": {"original": "zai/glm-5.3-flash", "alternate": "zai/glm-5.4", "providerLabel": "Z.ai", "label": "GLM-5.3-Flash"},
+  "preferences": [
+    "zai/glm-5.3-flash",
+    "zai/glm-5.4",
+    "ollama-cloud/mimo-v2.6-flash",
+    "opencode-go/mimo-v2.6-flash"
+  ]
+}
+```
+
+| Key | Drives |
+|---|---|
+| `scouts` | The discovery chain of `agy_worker`, in order. `scouts[0]` is used when no `model` is requested. Each `alias` is a `model` value and each `model` the `pi --model` the scout process runs. `providerLabel` and `label` only render prose (tool description, parameter description, picker); without them the key is shown. |
+| `implementers` | The chain `implement_worker` picks from by quota, in order. An entry whose provider equals `antigravity.provider` runs through `agy` after the Gemini quota check; the others run headless `pi`. |
+| `antigravity` | The review tiers. `tiers[0]` is the default review tier, each `alias` is a `model` value, and the tier's `model` is passed as `agy --model`. `<provider>/<model>` is the key the replacement policy records for a tier. |
+| `reviewer` | The non-Antigravity reviewer: the picker option for a scoped tracked diff and the fallback when an Antigravity review fails on quota. |
+| `compaction` | The dedicated models for a manual `/compact`. `original` is preferred; when its quota is depleted or its request fails on quota, the picker offers `alternate` and `Wait`. |
+| `preferences` | The order in which the primary-model picker lists preferred replacements. May be empty. |
+
+The `agy_worker` `model` enum is the tier aliases followed by the scout aliases, by
+default `hydrogen, carbon, glm, mimo, go`.
+
+Validation runs after all layers and is fatal:
+
+- `scouts`, `implementers` and `antigravity.tiers` must not be empty, and
+  `antigravity.provider` must be set.
+- Every key in `scouts[].model`, `implementers`, `reviewer.model`,
+  `compaction.original`, `compaction.alternate` and `preferences` is `provider/id`
+  with both parts non-empty. A tier's `model` is a bare id without `/`.
+- Aliases match `^[a-z0-9][a-z0-9-]*$` and are unique across tiers and scouts.
+- Unknown fields at any level, malformed JSON and trailing data are rejected.
+
+Errors: `init` answers `-32602` with the reason (`mwp-models.json: …` for the file,
+`models: …` for the override) and stays uninitialised; `describe` prints the reason
+and exits 1, and the adapter then reports the core as stopped with that reason.
+Nothing falls back to the defaults silently.
+
+Quota meters belong to providers, not models: `quota.RouteForProvider` knows `zai`,
+`ollama-cloud` and `opencode-go`. A model on any other provider passes validation,
+and needs a credential and a Pi registry entry like any other, but its quota is
+reported as unknown. Only the primary-model picker offers models with unknown quota;
+discovery, implementing, reviewing and compaction dispatch only on a ready quota, so
+such a model is never selected for them.
+
+### Routing with a decision model
+
+The optional `router` block names a `decider`: by default a chat model asked for a
+one-line JSON verdict through `models.complete`. Pi's decision models do not chat, so
+one of them, such as Cloudflare's Clef Flash, needs `deciderMode` `classify`; the
+core then asks typed `choice` and `bool` questions through `models.classify` and
+reads the probabilities:
+
+```json
+{"router": {"decider": "cloudflare-workers-ai/@cf/cloudflare/clef-flash", "deciderMode": "classify"}}
+```
+
+`enabled` and `primary.enabled` turn the worker and per-prompt routing on as with any
+decider. Pi lists the model only when its provider has credentials:
+`CLOUDFLARE_API_KEY` and `CLOUDFLARE_ACCOUNT_ID` in Pi's environment, or the
+credential's `env` object in `~/.pi/agent/auth.json`. Without them the decider is not
+ready and the router keeps the configured order and the stage priors. Never put a
+token value in `mwp-models.json` or this repository. Clef Flash scores new requests
+0.14–0.68 as follow-ups, so in classify mode `primary.followup` defaults to `0.85`
+(an explicit value wins); one verdict takes ~0.4 s and ~270 input tokens (~$0.00001
+at $0.038 per M input tokens) within the model's 24576-token context window.
 
 ## Runtime state
 
-Everything below is relative to `<agentDir>` and keeps the names and JSON formats of
-the original extensions, so existing runs and overrides stay valid in both
-directions.
+Everything below is relative to `<agentDir>`. Except for the new `mwp-models.json`,
+it keeps the names and JSON formats of the original extensions, so existing runs
+and overrides stay valid in both directions.
 
 | Path | Content |
 |---|---|
@@ -200,6 +329,7 @@ directions.
 | `workflows/mwp/runs/run-XXXXXX/0N_stage/output/` | `research.md`, `scout.md` then `scout-<id>.md`, `design.md`, `plan.md`, `execution.md`, `review.md`, `implement-<id>.md`, and staged worker logs `scout-<ms>.log`, `review-<ms>.log`, `implement-<ms>.log` |
 | `workflows/mwp/logs/` | `<timestamp>-review.log` and `<timestamp>-scout.log` for standalone worker calls |
 | `mwp-<role>-replacement.json` | `{original, selected?, blocked?, blockedPool?, checkAfter}` for `primary`, `research`, `review`, `compaction` |
+| `mwp-models.json` | New and optional: the model configuration (`scouts`, `implementers`, `antigravity`, `reviewer`, `compaction`, `preferences`); see [Model configuration](#model-configuration). |
 | `auth.json` | Read-only: symlinked into the temporary `pi-mwp-scout-*` and `pi-mwp-implement-*` agent directories the core creates for worker processes and removes afterwards |
 
 `state.json` is `{sessionId, stage, completed?, paused?, recoveries?, escalated?,
@@ -216,8 +346,11 @@ go test ./...
 The Go tests use temporary agent and project directories, the fake host, an
 `httptest` quota server and a scripted runner, plus real `git` and `sh` where process
 behavior matters. The `engine` tests copy the contracts from
-`reference/pi-agent/workflows/mwp`, so `reference/` must be present. They need no
-network, no `pi`, no `agy` and no provider credentials.
+`reference/pi-agent/workflows/mwp`, so `reference/` must be present (the checkout's
+`workflows/mwp/` differs from the snapshot only in the sentences that no longer name
+models). Custom model configurations are covered by the tests in `modelconfig`,
+`routing`, `compaction`, `workflow`, `worker`, `engine`, `rpc` and `cmd/snry-mwp`.
+They need no network, no `pi`, no `agy` and no provider credentials.
 
 ```bash
 node adapters/pi/tests/smoke.mjs
@@ -225,7 +358,9 @@ node adapters/pi/tests/smoke.mjs
 
 Runs the real `pi` in RPC mode with a temporary agent directory and a fake local
 provider: the normal flow (auto-start, stage gating, exactly two nudges, closed-session
-warning) and the core-crash policy. Needs `pi` on `PATH` and a built binary.
+warning) and the core-crash policy. Needs `pi` on `PATH` and a binary built from
+this checkout: the adapter passes `--agent-dir` to `describe`, which older builds
+reject.
 
 ```bash
 python3 adapters/pi/tests/live.py
@@ -288,9 +423,11 @@ the old extensions loaded until they restart or `/reload`.
 
    If the binary is not at `bin/snry-mwp` next to the adapter, export `SNRY_MWP_BIN`.
 
-4. Copy the contracts. They are byte-identical to the snapshot, so this only makes
-   the checkout the source; `runs/` stays in place, and `state.json`,
-   `mwp-<role>-replacement.json` and the log locations are unchanged:
+4. Copy the contracts. They differ from the snapshot only in the sentences that no
+   longer name models, so this only makes the checkout the source; `runs/` stays in
+   place, and `state.json`, `mwp-<role>-replacement.json` and the log locations are
+   unchanged. The core uses the same models as the old extensions by default; write
+   `~/.pi/agent/mwp-models.json` first only to change them:
 
    ```bash
    cp -r ~/snry-ai-logic/workflows/mwp/{CONTEXT.md,stages,workers} ~/.pi/agent/workflows/mwp/
@@ -311,7 +448,8 @@ for name in mwp-sessions agy-worker model-availability dedicated-compaction; do
 done
 ```
 
-The contracts need no restore when step 1 was clean. Runtime state is compatible in
+The contracts need no restore when step 1 was clean; the old extensions ignore
+`mwp-models.json` and keep their hardcoded models. Runtime state is compatible in
 both directions, so a run started under the adapter continues under the old
 extensions after a restart, and the reverse.
 
@@ -319,5 +457,7 @@ extensions after a restart, and the reverse.
 
 - Never write to `~/.pi/agent`, `~/pbs-plus` or `reference/` from this repository.
 - Go: tabs, no comments, standard library only, no `require` in `go.mod`.
-- Do not change a policy, string, model id or timeout; the tests assert them
-  byte-for-byte.
+- Do not change a policy, string, default model id or timeout; the tests assert them
+  byte-for-byte. Model ids live in `modelconfig.Default()` only: everywhere else,
+  including tool descriptions, schemas and the workflow contracts, reads the
+  configuration or names no model.

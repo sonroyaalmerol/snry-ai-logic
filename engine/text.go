@@ -58,6 +58,10 @@ const (
 	NotifyResumedFmt        = "MWP resumed; %s will advance automatically."
 	NotifyCannotRecordFmt   = "Cannot record override: %s"
 
+	NotifyRouterSwitchingFmt = "router: switching to %s for this prompt."
+	NotifyRouterStartingFmt  = "router: opening a fresh %s session for this prompt."
+	RoutedContext            = "Auto-routed by the router from the operator's prompt; no prior findings exist. The task is the brief."
+
 	OverrideNoteFmt = "- (%s) %s\n"
 	SteerOverride   = "Operator override: %s"
 

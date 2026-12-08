@@ -159,6 +159,17 @@ func (a *Adapter) Serve(ctx context.Context, method string, params json.RawMessa
 		}
 		model, ok := host.Models().Find(p.Provider, p.ID)
 		return rpc.ModelsFindResult{Model: model, OK: ok}, nil
+	case rpc.MethodModelsInfo:
+		var p rpc.ModelsFindParams
+		if err := decode(params, &p); err != nil {
+			return nil, err
+		}
+		informer, ok := host.Models().(ports.ModelInfoer)
+		if !ok {
+			return rpc.ModelsInfoResult{}, nil
+		}
+		info, found := informer.Info(p.Provider, p.ID)
+		return rpc.ModelsInfoResult{Info: info, OK: found}, nil
 	case rpc.MethodModelsSetModel:
 		var p rpc.ModelsSetModelParams
 		if err := decode(params, &p); err != nil {
@@ -186,6 +197,16 @@ func (a *Adapter) Serve(ctx context.Context, method string, params json.RawMessa
 			return nil, err
 		}
 		return host.Models().Complete(ctx, p.CompleteRequest)
+	case rpc.MethodModelsClassify:
+		var p rpc.ModelsClassifyParams
+		if err := decode(params, &p); err != nil {
+			return nil, err
+		}
+		classifier, ok := host.Models().(ports.ModelClassifier)
+		if !ok {
+			return ports.ClassifyResult{StopReason: "error", ErrorMessage: "models do not classify"}, nil
+		}
+		return classifier.Classify(ctx, p.ClassifyRequest)
 	case rpc.MethodToolsAll:
 		return host.Tools().All(), nil
 	case rpc.MethodToolsActive:

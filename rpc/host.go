@@ -306,6 +306,11 @@ type ModelsFindResult struct {
 	OK    bool           `json:"ok"`
 }
 
+type ModelsInfoResult struct {
+	Info ports.ModelInfo `json:"info"`
+	OK   bool            `json:"ok"`
+}
+
 type ModelsSetModelParams struct {
 	CtxField
 	Model ports.ModelRef `json:"model"`
@@ -326,11 +331,18 @@ type ModelsCompleteParams struct {
 	ports.CompleteRequest
 }
 
+type ModelsClassifyParams struct {
+	CtxField
+	ports.ClassifyRequest
+}
+
 type remoteModels struct {
 	*RemoteHost
 }
 
 var _ ports.Models = (*remoteModels)(nil)
+var _ ports.ModelInfoer = (*remoteModels)(nil)
+var _ ports.ModelClassifier = (*remoteModels)(nil)
 
 func (m *remoteModels) Current() *ports.Current {
 	var cur *ports.Current
@@ -346,6 +358,14 @@ func (m *remoteModels) Find(provider, id string) (ports.ModelRef, bool) {
 		return ports.ModelRef{}, false
 	}
 	return res.Model, res.OK
+}
+
+func (m *remoteModels) Info(provider, id string) (ports.ModelInfo, bool) {
+	var res ModelsInfoResult
+	if err := m.call(m.conn.Context(), MethodModelsInfo, &ModelsFindParams{Provider: provider, ID: id}, &res); err != nil {
+		return ports.ModelInfo{}, false
+	}
+	return res.Info, res.OK
 }
 
 func (m *remoteModels) SetModel(model ports.ModelRef) bool {
@@ -378,6 +398,14 @@ func (m *remoteModels) Complete(ctx context.Context, req ports.CompleteRequest) 
 	var res ports.CompleteResponse
 	if err := m.call(ctx, MethodModelsComplete, &ModelsCompleteParams{CompleteRequest: req}, &res); err != nil {
 		return ports.CompleteResponse{}, err
+	}
+	return res, nil
+}
+
+func (m *remoteModels) Classify(ctx context.Context, req ports.ClassifyRequest) (ports.ClassifyResult, error) {
+	var res ports.ClassifyResult
+	if err := m.call(ctx, MethodModelsClassify, &ModelsClassifyParams{ClassifyRequest: req}, &res); err != nil {
+		return ports.ClassifyResult{}, err
 	}
 	return res, nil
 }

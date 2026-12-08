@@ -64,7 +64,9 @@ type Fake struct {
 	SelectFn     func(ctx context.Context, title string, options []string) (string, bool)
 	EditorFn     func(ctx context.Context, title, content string)
 	CompleteFn   func(ctx context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error)
+	ClassifyFn   func(ctx context.Context, req ports.ClassifyRequest) (ports.ClassifyResult, error)
 	FindFn       func(provider, id string) (ports.ModelRef, bool)
+	InfoFn       func(provider, id string) (ports.ModelInfo, bool)
 	SetModelFn   func(model ports.ModelRef) bool
 	AvailableFn  func() []ports.ModelRef
 	APIKeyFn     func(ctx context.Context, provider string) (string, error)
@@ -304,6 +306,16 @@ func (f *Fake) Find(provider, id string) (ports.ModelRef, bool) {
 	return ports.ModelRef{Provider: provider, ID: id}, true
 }
 
+func (f *Fake) Info(provider, id string) (ports.ModelInfo, bool) {
+	f.mu.Lock()
+	fn := f.InfoFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(provider, id)
+	}
+	return ports.ModelInfo{}, false
+}
+
 func (f *Fake) SetModel(model ports.ModelRef) bool {
 	f.mu.Lock()
 	fn := f.SetModelFn
@@ -374,6 +386,16 @@ func (f *Fake) Complete(ctx context.Context, req ports.CompleteRequest) (ports.C
 		return fn(ctx, req)
 	}
 	return ports.CompleteResponse{}, fmt.Errorf("complete not scripted")
+}
+
+func (f *Fake) Classify(ctx context.Context, req ports.ClassifyRequest) (ports.ClassifyResult, error) {
+	f.mu.Lock()
+	fn := f.ClassifyFn
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, req)
+	}
+	return ports.ClassifyResult{}, fmt.Errorf("classify not scripted")
 }
 
 func (f *Fake) All() []string {

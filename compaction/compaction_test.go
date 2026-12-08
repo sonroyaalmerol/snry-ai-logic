@@ -16,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/snry-ai-logic/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/compaction"
+	"github.com/sonroyaalmerol/snry-ai-logic/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/ports/portstest"
 	"github.com/sonroyaalmerol/snry-ai-logic/quota"
@@ -38,21 +39,25 @@ type env struct {
 	doer      quota.Doer
 	endpoints quota.Endpoints
 
-	mu       sync.Mutex
-	zaiUsed  float64
-	zaiHits  int
-	requests int
-	sent     []ports.CompleteRequest
-	response ports.CompleteResponse
-	err      error
-	selects  [][]string
-	complete func(ctx context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error)
+	models modelconfig.Compaction
+
+	mu              sync.Mutex
+	zaiUsed         float64
+	zaiHits         int
+	ollamaHits      int
+	ollamaRemaining float64
+	requests        int
+	sent            []ports.CompleteRequest
+	response        ports.CompleteResponse
+	err             error
+	selects         [][]string
+	complete        func(ctx context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error)
 }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	agentDir := t.TempDir()
-	e := &env{t: t, agentDir: agentDir}
+	e := &env{t: t, agentDir: agentDir, models: modelconfig.Default().Compaction, ollamaRemaining: 80}
 	e.startQuotaServer()
 	e.fake = portstest.New(agentDir, t.TempDir())
 	e.fake.NowFn = func() time.Time { return fixedNow }
@@ -83,6 +88,14 @@ func (e *env) startQuotaServer() {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		if r.URL.Path == "/mimo" {
+			e.ollamaHits++
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"included": map[string]any{"session": map[string]any{"remaining_percent": e.ollamaRemaining}},
+			})
+			return
+		}
 		if r.URL.Path != "/glm" {
 			http.NotFound(w, r)
 			return
@@ -100,12 +113,12 @@ func (e *env) startQuotaServer() {
 	}))
 	e.t.Cleanup(srv.Close)
 	e.doer = srv.Client()
-	e.endpoints = quota.Endpoints{GLM: srv.URL + "/glm"}
+	e.endpoints = quota.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo"}
 }
 
 func (e *env) run(ctx context.Context, ev compaction.Event) compaction.Result {
 	e.t.Helper()
-	return compaction.BeforeCompact(ctx, e.fake, e.doer, e.endpoints, ev)
+	return compaction.BeforeCompact(ctx, e.fake, e.doer, e.endpoints, e.models, ev)
 }
 
 func manual() compaction.Event {
@@ -278,8 +291,8 @@ func TestBeforeCompactRequestAndSummary(t *testing.T) {
 	if res.Summary != wantSummary {
 		t.Fatalf("summary = %q, want %q", res.Summary, wantSummary)
 	}
-	if res.ModelID != dedicatedID || res.Provider != compaction.Provider {
-		t.Fatalf("model = %s/%s, want %s/%s", res.Provider, res.ModelID, compaction.Provider, dedicatedID)
+	if res.ModelID != dedicatedID || res.Provider != "zai" {
+		t.Fatalf("model = %s/%s, want zai/%s", res.Provider, res.ModelID, dedicatedID)
 	}
 	if string(res.Usage) != `{"inputTokens":12,"outputTokens":34}` {
 		t.Fatalf("usage = %s, want the response usage passed through", res.Usage)
@@ -587,7 +600,7 @@ func TestBeforeCompactUsesSavedReplacement(t *testing.T) {
 	e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "Via GLM-5.4"}}}
 
 	res := e.run(context.Background(), manual())
-	if res.Cancel || res.Summary != "Via GLM-5.4" || res.ModelID != alternateID || res.Provider != compaction.Provider {
+	if res.Cancel || res.Summary != "Via GLM-5.4" || res.ModelID != alternateID || res.Provider != "zai" {
 		t.Fatalf("result = %+v, want a GLM-5.4 summary", res)
 	}
 	if got := e.sent[0].Model; got != (ports.ModelRef{Provider: "zai", ID: alternateID}) {
@@ -625,4 +638,98 @@ func TestBeforeCompactStorageFailureFailsClosed(t *testing.T) {
 	if e.requestCount() != 0 {
 		t.Fatalf("requests = %d, want 0 when the replacement state cannot be read", e.requestCount())
 	}
+}
+
+func TestBeforeCompactCustomCompactionModels(t *testing.T) {
+	t.Run("unlabelled models name the provider", func(t *testing.T) {
+		e := newEnv(t)
+		e.models = modelconfig.Compaction{Original: "p1/a", Alternate: "p2/b"}
+		e.setPrimary("glm-5.4")
+		e.fake.SetHasUI(false)
+		res := e.run(context.Background(), manual())
+		expectCancelled(t, res, "no eligible dedicated p1 model selected")
+		expectLastNotify(t, e.fake, "no eligible dedicated p1 model selected")
+		if e.requestCount() != 0 {
+			t.Fatalf("requests = %d, want 0: unmetered providers are not eligible", e.requestCount())
+		}
+	})
+
+	t.Run("the alternate on another provider summarizes", func(t *testing.T) {
+		e := newEnv(t)
+		e.models = modelconfig.Compaction{Original: "zai/custom-a", Alternate: "ollama-cloud/custom-b", ProviderLabel: "Label A", Label: "Alpha"}
+		e.setPrimary("custom-a")
+		e.fake.SelectFn = func(_ context.Context, _ string, options []string) (string, bool) {
+			e.mu.Lock()
+			e.selects = append(e.selects, slices.Clone(options))
+			e.mu.Unlock()
+			return options[0], true
+		}
+		e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "Cross-provider summary."}}}
+
+		res := e.run(context.Background(), manual())
+		if res.Cancel || res.Summary != "Cross-provider summary." || res.ModelID != "custom-b" || res.Provider != "ollama-cloud" {
+			t.Fatalf("result = %+v, want an ollama-cloud/custom-b summary", res)
+		}
+		if len(e.sent) != 1 || e.sent[0].Model != (ports.ModelRef{Provider: "ollama-cloud", ID: "custom-b"}) {
+			t.Fatalf("requests = %+v, want one request to ollama-cloud/custom-b", e.sent)
+		}
+		if got := e.selectLabels(); !sameLabels(got, []string{"ollama-cloud/custom-b", "Wait"}) {
+			t.Fatalf("picker options = %v, want [[ollama-cloud/custom-b Wait]]", got)
+		}
+		want := availability.Replacement{Original: "zai/custom-a", Selected: "ollama-cloud/custom-b", CheckAfter: fixedNow.UnixMilli()}
+		if saved := e.replacement(); saved == nil || *saved != want {
+			t.Fatalf("saved replacement = %+v, want %+v", saved, want)
+		}
+
+		e.sent = nil
+		e.err = errors.New("HTTP 429")
+		res = e.run(context.Background(), manual())
+		expectCancelled(t, res, "Label A Alpha failed or is unavailable")
+		expectLastNotify(t, e.fake, "Label A Alpha failed or is unavailable")
+		if len(e.sent) != 1 || e.sent[0].Model != (ports.ModelRef{Provider: "ollama-cloud", ID: "custom-b"}) {
+			t.Fatalf("second pass requests = %+v, want the saved ollama-cloud replacement", e.sent)
+		}
+		if got := e.selectLabels(); !sameLabels(got, []string{"ollama-cloud/custom-b", "Wait"}, []string{"Wait"}) {
+			t.Fatalf("picker options = %v, want only Wait once the ollama-cloud pool is blocked", got)
+		}
+	})
+
+	t.Run("the primary is detected by id on either provider", func(t *testing.T) {
+		e := newEnv(t)
+		e.models = modelconfig.Compaction{Original: "zai/custom-a", Alternate: "ollama-cloud/custom-b", ProviderLabel: "Label A", Label: "Alpha"}
+		e.setPrimary("Custom-B")
+		e.response = ports.CompleteResponse{StopReason: "error", ErrorMessage: "syntax error in summary"}
+		res := e.run(context.Background(), manual())
+		expectCancelled(t, res, "Label A did not complete (error)")
+		expectLastNotify(t, e.fake, "Label A did not complete (error)")
+		if e.requestCount() != 1 {
+			t.Fatalf("requests = %d, want the single failed request", e.requestCount())
+		}
+
+		e.sent = nil
+		e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: " "}}}
+		res = e.run(context.Background(), manual())
+		expectCancelled(t, res, "Label A returned an empty summary")
+		expectLastNotify(t, e.fake, "Label A returned an empty summary")
+		if len(e.sent) != 1 || e.sent[0].Model != (ports.ModelRef{Provider: "zai", ID: "custom-a"}) {
+			t.Fatalf("requests = %+v, want one request to zai/custom-a with the alternate excluded as primary", e.sent)
+		}
+		if e.ollamaHits != 0 {
+			t.Fatalf("ollama quota endpoint hit %d times, want 0: the alternate is the primary", e.ollamaHits)
+		}
+	})
+
+	t.Run("a depleted alternate on another provider is offered as unavailable", func(t *testing.T) {
+		e := newEnv(t)
+		e.models = modelconfig.Compaction{Original: "zai/custom-a", Alternate: "ollama-cloud/custom-b", ProviderLabel: "Label A", Label: "Alpha"}
+		e.setPrimary("custom-a")
+		e.mu.Lock()
+		e.ollamaRemaining = 0
+		e.mu.Unlock()
+		res := e.run(context.Background(), manual())
+		expectCancelled(t, res, "no eligible dedicated Label A Alpha model selected")
+		if got := e.selectLabels(); !sameLabels(got, []string{"Wait"}) {
+			t.Fatalf("picker options = %v, want only Wait while the alternate is depleted", got)
+		}
+	})
 }

@@ -12,5 +12,5 @@ type (
 )
 
 func (e *Engine) OnBeforeCompact(ctx context.Context, ev CompactionEvent) CompactionResult {
-	return compaction.BeforeCompact(ctx, e.host, e.doer, e.cfg.Endpoints, ev)
+	return compaction.BeforeCompact(ctx, e.host, e.doer, e.cfg.Endpoints, e.cfg.Models.Compaction, ev)
 }

@@ -12,9 +12,10 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/availability"
+	"github.com/sonroyaalmerol/snry-ai-logic/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/quota"
-	"github.com/sonroyaalmerol/snry-ai-logic/routing"
+	"github.com/sonroyaalmerol/snry-ai-logic/router"
 	"github.com/sonroyaalmerol/snry-ai-logic/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/workflow"
 )
@@ -25,7 +26,6 @@ const (
 	handoffReserve  = 64
 	diagnosticBytes = 1024
 	artifactReserve = HandoffLimit - handoffReserve
-	glmReviewModel  = "zai/glm-5.4"
 	unmanagedNote   = "02_implement"
 	findingsName    = "findings"
 	scoutName       = "scout"
@@ -35,6 +35,11 @@ type Config struct {
 	PiBinary        string
 	ScoutExtension  string
 	OllamaExtension string
+	Models          modelconfig.Config
+}
+
+func (c Config) models() modelconfig.Config {
+	return c.Models.OrDefault()
 }
 
 type Deps struct {
@@ -45,6 +50,9 @@ type Deps struct {
 	Store     runstore.Store
 	Config    Config
 	Widgets   *Widgets
+
+	Escalator  *router.Escalator
+	Classifier *router.Classifier
 }
 
 type ToolResult struct {
@@ -138,17 +146,15 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	if (stage == StageReview && runID == "") || (runID != "" && (stage == "" || !workflow.ValidRunID(runID))) {
 		return ToolResult{}, errText(ErrAgyRunID)
 	}
-	scoutRoute := ""
-	if model == "glm" || model == "mimo" || model == "go" {
-		scoutRoute = model
+	models := w.deps.Config.models()
+	_, isScout := models.ScoutByAlias(model)
+	discovery := stage == StageDiscover || (stage == "" && len(reviewPaths) == 0 && !models.IsReviewTier(model))
+	if model != "" && discovery != isScout {
+		return ToolResult{}, errText(AgyModelChoiceText(models))
 	}
-	discovery := stage == StageDiscover || (stage == "" && len(reviewPaths) == 0 && model != "hydrogen" && model != "carbon")
-	if model != "" && discovery != (scoutRoute != "") {
-		return ToolResult{}, errText(ErrAgyModelChoice)
-	}
-	agyModel := routing.AgyModelHydrogen
-	if model == "carbon" {
-		agyModel = routing.AgyModelCarbon
+	tier := models.DefaultTier()
+	if requested, ok := models.TierByAlias(model); ok {
+		tier = requested
 	}
 	role := availability.RoleReview
 	if discovery {
@@ -160,21 +166,20 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 
 	var original string
 	if discovery {
-		route := scoutRoute
-		if route == "" {
-			route = string(quota.RouteGLM)
+		original = models.Scouts[0].Model
+		if scout, ok := models.ScoutByAlias(model); ok {
+			original = scout.Model
 		}
-		original, _ = routing.ScoutModel(quota.Route(route))
 	} else {
-		original = "antigravity/" + agyModel
+		original = models.AntigravityKey(tier)
 	}
 
 	var candidates []availability.Candidate
 	if discovery {
-		candidates = availability.ModelCandidates(host.Models(), w.deps.Doer, w.deps.Endpoints, routing.ScoutChain)
+		candidates = availability.ModelCandidates(host.Models(), w.deps.Doer, w.deps.Endpoints, models.ScoutKeys())
 	} else {
 		candidates = append(candidates, availability.Candidate{Key: original, Availability: w.geminiCheck})
-		for _, candidate := range availability.ModelCandidates(host.Models(), w.deps.Doer, w.deps.Endpoints, []string{glmReviewModel}) {
+		for _, candidate := range availability.ModelCandidates(host.Models(), w.deps.Doer, w.deps.Endpoints, []string{models.Reviewer.Model}) {
 			candidates = append(candidates, availability.Candidate{
 				Key: candidate.Key,
 				Availability: func(ctx context.Context) (quota.Availability, error) {
@@ -193,6 +198,16 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		}
 	}
 
+	var routed routeTask
+	var routerNotes []string
+	if model == "" && w.deps.routingEnabled() {
+		var err error
+		routed, candidates, original, routerNotes, err = w.routeDispatch(ctx, params, discovery, original, candidates)
+		if err != nil {
+			return ToolResult{}, err
+		}
+	}
+
 	selected, err := availability.ResolveModel(ctx, host, role, original, candidates, false)
 	if err != nil {
 		return ToolResult{}, err
@@ -201,19 +216,22 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		w.addAwaiting(role)
 		return ToolResult{}, errText(fmt.Sprintf(ErrNoRoleModelFmt, role))
 	}
+	if routed.key != "" {
+		routed.record(w.deps, selected)
+	}
 
-	useGlmReview := !discovery && selected == glmReviewModel
-	committedOnly := useGlmReview && stage == "" && len(reviewPaths) == 0
+	useReviewer := !discovery && selected == models.Reviewer.Model
+	committedOnly := useReviewer && stage == "" && len(reviewPaths) == 0
 	modelID := selected
-	if strings.HasPrefix(selected, "antigravity/") {
-		modelID = agyModel
+	if models.IsAntigravity(selected) {
+		modelID = tier.Model
 	}
 	workerName := WorkerAntigravity
 	switch {
 	case discovery:
 		workerName = WorkerDiscovery
-	case useGlmReview:
-		workerName = WorkerGLMReviewer
+	case useReviewer:
+		workerName = ReviewerWorkerName(models)
 	}
 
 	workspace := store.Workspace()
@@ -288,9 +306,12 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		logPath = filepath.Join(run, folder, "output", fmt.Sprintf("%s-%d.log", kind, time.Now().UnixMilli()))
 	}
 	feed := CreateFeed(host.UI(), w.deps.Widgets, workerLabel+" "+modelID, logPath, onUpdate)
+	for _, note := range routerNotes {
+		feed.Add(note)
+	}
 
 	var result Result
-	if discovery || useGlmReview {
+	if discovery || useReviewer {
 		result, err = RunScout(ctx, w.deps.Runner, w.deps.Config, store.AgentDir, modelID, task, cwd, diff, feed)
 	} else {
 		args := []string{
@@ -311,11 +332,16 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	stdout := strings.TrimSpace(result.Stdout)
 	stderr := strings.TrimSpace(result.Stderr)
 	code := result.Code
-	if !discovery && !useGlmReview && code == 0 && !result.Killed && !result.Truncated {
+	if !discovery && !useReviewer && code == 0 && !result.Killed && !result.Truncated {
 		stdout, stderr, code = agyFinalResult(result.Stdout, stderr, code)
 	}
 
 	details := map[string]any{"model": modelID, "exitCode": code}
+	suffix := ""
+	if routed.key != "" {
+		details["router"] = routerNotes
+		suffix = routerSuffix(routerNotes)
+	}
 	if stage != "" && code == 0 && !result.Killed && !result.Truncated && stdout != "" {
 		return w.saveStagedResult(host, store, saveStagedOpts{
 			runID:     runID,
@@ -327,6 +353,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 			stdout:    stdout,
 			modelID:   modelID,
 			details:   details,
+			suffix:    suffix,
 		})
 	}
 
@@ -376,11 +403,56 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		}
 	}
 	text += fmt.Sprintf(ActivityLogFmt, feed.Path())
+	text += suffix
 	return ToolResult{
 		Text:    text,
 		Details: details,
 		IsError: code != 0 || result.Killed || result.Truncated || (stage != "" && stdout == ""),
 	}, nil
+}
+
+func (w *AgyWorker) routeDispatch(ctx context.Context, params AgyParams, discovery bool, original string, candidates []availability.Candidate) (routeTask, []availability.Candidate, string, []string, error) {
+	models := w.deps.Config.models()
+	stage := RouterStageReview
+	var rankKeys []string
+	if discovery {
+		stage = RouterStageDiscover
+		rankKeys = candidateKeys(candidates)
+	} else {
+		rankKeys = []string{original, models.Reviewer.Model}
+	}
+	task := w.deps.routeTask(params.RunID, stage, params.Prompt, rankKeys)
+	decision := task.decide(ctx, w.deps, params.Prompt, rankKeys)
+	notes := task.notes(decision)
+	ordered := router.ApplyOrder(rankKeys, decision, task.exclude)
+	if !discovery {
+		if len(ordered) == 0 || ordered[0] != models.Reviewer.Model || models.Reviewer.Model == original {
+			return task, candidates, original, notes, nil
+		}
+		var reviewer []availability.Candidate
+		for _, cand := range candidates {
+			if cand.Key == models.Reviewer.Model {
+				reviewer = append(reviewer, cand)
+			}
+		}
+		ready, notes, err := firstReady(ctx, reviewer, notes)
+		if err != nil {
+			return task, candidates, original, notes, err
+		}
+		if ready != "" {
+			original = ready
+		}
+		return task, candidates, original, notes, nil
+	}
+	candidates = orderCandidates(candidates, ordered)
+	ready, notes, err := firstReady(ctx, candidates, notes)
+	if err != nil {
+		return task, candidates, original, notes, err
+	}
+	if ready != "" {
+		original = ready
+	}
+	return task, candidates, original, notes, nil
 }
 
 func firstNonEmpty(values ...string) string {
@@ -428,6 +500,7 @@ type saveStagedOpts struct {
 	stdout    string
 	modelID   string
 	details   map[string]any
+	suffix    string
 }
 
 func (w *AgyWorker) saveStagedResult(host ports.Host, store runstore.Store, opts saveStagedOpts) (ToolResult, error) {
@@ -474,7 +547,7 @@ func (w *AgyWorker) saveStagedResult(host ports.Host, store runstore.Store, opts
 		})
 	}
 	return ToolResult{
-		Text:    fmt.Sprintf(StageCompleteFmt, opts.stage, filepath.Base(run), artifact),
+		Text:    fmt.Sprintf(StageCompleteFmt, opts.stage, filepath.Base(run), artifact) + opts.suffix,
 		Details: opts.details,
 	}, nil
 }

@@ -12,3 +12,21 @@ Constraints:
 - Do not touch ~/pbs-plus.
 - Go: tabs, no code comments, idiomatic Go 1.26, stdlib-first. Commit after each working, tested state with conventional commits.
 - Preserve existing behavior and user decisions exactly (fully autonomous; no operator dialogs except the quota picker).
+
+## Addendum: configurable model selection
+
+The model ids listed above are no longer hardcoded. `modelconfig/` is the single
+source: `Default()` holds the scout chain, the implementer chain, the Antigravity
+provider and its hydrogen/carbon review tiers, the GLM reviewer, the two dedicated
+compaction models and the preferred replacement order, with the values above. An
+optional `<agentDir>/mwp-models.json` replaces any top-level key of the defaults, and
+an optional `init.models` object replaces keys of that; it exists for embedding and
+tests, while the file is the operator-facing source. Validation is fatal: chains must
+not be empty, every key is `provider/id` (tier ids are bare), aliases match
+`^[a-z0-9][a-z0-9-]*$` and are unique, and unknown fields are rejected. An invalid
+config makes `init` answer `-32602` and `snry-mwp describe --agent-dir DIR` exit 1;
+the Pi adapter runs that command at load time so the `agy_worker` schema and
+descriptions follow the file. The config reaches routing, the workers, availability,
+compaction, the Execute stage gating and `describe` through `engine.Config`; the stage
+contracts under `workflows/mwp/` name no models. README's "Model configuration"
+section documents the schema and rules in full.

@@ -7,16 +7,18 @@ import (
 
 	"github.com/sonroyaalmerol/snry-ai-logic/compaction"
 	"github.com/sonroyaalmerol/snry-ai-logic/engine"
+	"github.com/sonroyaalmerol/snry-ai-logic/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/worker"
 )
 
 type InitParams struct {
-	AgentDir        string `json:"agentDir"`
-	PiBinary        string `json:"piBinary,omitempty"`
-	ScoutExtension  string `json:"scoutExtension,omitempty"`
-	OllamaExtension string `json:"ollamaExtension,omitempty"`
+	AgentDir        string          `json:"agentDir"`
+	PiBinary        string          `json:"piBinary,omitempty"`
+	ScoutExtension  string          `json:"scoutExtension,omitempty"`
+	OllamaExtension string          `json:"ollamaExtension,omitempty"`
+	Models          json.RawMessage `json:"models,omitempty"`
 }
 
 type InitResult struct {
@@ -168,6 +170,10 @@ func (s *Server) init(params json.RawMessage) (any, error) {
 	if p.AgentDir == "" {
 		return nil, &Error{Code: CodeInvalidParams, Message: "init requires agentDir"}
 	}
+	models, err := modelconfig.Load(p.AgentDir, p.Models)
+	if err != nil {
+		return nil, invalidParams(err)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.engine != nil {
@@ -179,6 +185,7 @@ func (s *Server) init(params json.RawMessage) (any, error) {
 		ScoutExtension:  p.ScoutExtension,
 		OllamaExtension: p.OllamaExtension,
 		Endpoints:       s.endpoints,
+		Models:          models,
 	})
 	return InitResult{Protocol: Protocol, Version: s.version}, nil
 }

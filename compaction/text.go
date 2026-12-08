@@ -1,24 +1,25 @@
 package compaction
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+
+	"github.com/sonroyaalmerol/snry-ai-logic/modelconfig"
+)
 
 const (
-	Provider  = "zai"
-	Original  = "zai/glm-5.3-flash"
-	Alternate = "zai/glm-5.4"
-
 	ReasonManual = "manual"
 
 	DetailPrimarySelected = "currently selected as primary"
 
-	ReasonAborted       = "aborted"
-	ReasonNoEligible    = "no eligible dedicated Z.ai model selected"
-	ReasonAlsoPrimary   = "the dedicated model is also active as primary"
-	ReasonNotRegistered = "the dedicated model is not registered"
-	ReasonEmptySummary  = "Z.ai returned an empty summary"
-	ReasonFailed        = "Z.ai GLM-5.3-Flash failed or is unavailable"
+	ReasonAborted         = "aborted"
+	ReasonNoEligibleFmt   = "no eligible dedicated %s model selected"
+	ReasonAlsoPrimary     = "the dedicated model is also active as primary"
+	ReasonNotRegistered   = "the dedicated model is not registered"
+	ReasonEmptySummaryFmt = "%s returned an empty summary"
+	ReasonFailedFmt       = "%s failed or is unavailable"
 
-	NotCompletedFmt = "Z.ai did not complete (%s)"
+	NotCompletedFmt = "%s did not complete (%s)"
 	CancelledFmt    = "Compaction cancelled: %s. No primary-model fallback."
 
 	DefaultFocus      = "Preserve what is needed to resume work."
@@ -36,8 +37,35 @@ const (
 	BlockTypeText  = "text"
 )
 
-func NotCompletedText(stopReason string) string {
-	return fmt.Sprintf(NotCompletedFmt, stopReason)
+func subject(models modelconfig.Compaction) string {
+	if models.ProviderLabel != "" {
+		return models.ProviderLabel
+	}
+	provider, id, _ := strings.Cut(models.Original, "/")
+	if provider != "" {
+		return provider
+	}
+	return id
+}
+
+func NoEligibleText(models modelconfig.Compaction) string {
+	return fmt.Sprintf(ReasonNoEligibleFmt, subject(models))
+}
+
+func EmptySummaryText(models modelconfig.Compaction) string {
+	return fmt.Sprintf(ReasonEmptySummaryFmt, subject(models))
+}
+
+func FailedText(models modelconfig.Compaction) string {
+	name := subject(models)
+	if models.Label != "" {
+		name += " " + models.Label
+	}
+	return fmt.Sprintf(ReasonFailedFmt, name)
+}
+
+func NotCompletedText(models modelconfig.Compaction, stopReason string) string {
+	return fmt.Sprintf(NotCompletedFmt, subject(models), stopReason)
 }
 
 func ModifiedPathsText(joined string) string {

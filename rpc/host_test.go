@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/ports"
+	"github.com/sonroyaalmerol/snry-ai-logic/ports/portstest"
 	"github.com/sonroyaalmerol/snry-ai-logic/rpc"
+	"github.com/sonroyaalmerol/snry-ai-logic/rpc/rpctest"
 	"github.com/sonroyaalmerol/snry-ai-logic/workflow"
 )
 
@@ -149,6 +151,28 @@ func TestRemoteHostWireShapes(t *testing.T) {
 	h.fake.FindFn = func(provider, id string) (ports.ModelRef, bool) {
 		return ports.ModelRef{Provider: provider, ID: id}, true
 	}
+	informer, ok := models.(ports.ModelInfoer)
+	if !ok {
+		t.Fatal("remote models must implement ModelInfoer")
+	}
+	if _, ok = informer.Info("zai", "glm-5.4"); ok {
+		t.Fatal("info must report a missing model without a scripted InfoFn")
+	}
+	h.fake.InfoFn = func(provider, id string) (ports.ModelInfo, bool) {
+		if id != "glm-5.4" {
+			return ports.ModelInfo{}, false
+		}
+		return ports.ModelInfo{CostIn: 0.6, CostOut: 2.2, CacheRead: 0.11, ContextWindow: 200000, MaxTokens: 98304}, true
+	}
+	info, found := informer.Info("zai", "glm-5.4")
+	if !found || info != (ports.ModelInfo{CostIn: 0.6, CostOut: 2.2, CacheRead: 0.11, ContextWindow: 200000, MaxTokens: 98304}) {
+		t.Fatalf("info = %+v, %v", info, found)
+	}
+	expectWire(t, h, 0, rpc.MethodModelsInfo, `{"provider":"zai","id":"glm-5.4"}`)
+	if _, found = informer.Info("zai", "nope"); found {
+		t.Fatal("info must report a missing model")
+	}
+	expectWire(t, h, 0, rpc.MethodModelsInfo, `{"provider":"zai","id":"nope"}`)
 	h.fake.SetModelRejected(true)
 	if models.SetModel(ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"}) {
 		t.Fatal("setModel must report rejection")
@@ -193,6 +217,40 @@ func TestRemoteHostWireShapes(t *testing.T) {
 	}
 	if _, err = models.Complete(ctx, ports.CompleteRequest{}); err == nil || err.Error() != "429 quota" {
 		t.Fatalf("complete error = %v", err)
+	}
+	h.fake.ClassifyFn = func(context.Context, ports.ClassifyRequest) (ports.ClassifyResult, error) {
+		return ports.ClassifyResult{StopReason: "stop", Answers: map[string]ports.ClassifierAnswer{
+			"stage":    {Type: "choice", Choice: "execute", Probabilities: map[string]float64{"execute": 0.9, "plan": 0.1}, Confidence: 0.8},
+			"followup": {Type: "bool", Probability: 0.1},
+		}}, nil
+	}
+	classifier, ok := models.(ports.ModelClassifier)
+	if !ok {
+		t.Fatal("remote models must implement ModelClassifier")
+	}
+	classified, err := classifier.Classify(ctx, ports.ClassifyRequest{
+		Model: ports.ModelRef{Provider: "cloudflare-workers-ai", ID: "@cf/cloudflare/clef-flash"},
+		State: map[string]any{"prompt": "Change the retry delay"},
+		Questions: map[string]ports.ClassifierQuestion{
+			"followup": {Type: "bool", Instructions: "Is it a reply?", Criteria: map[string]string{"true": "A reply", "false": "A new request"}},
+			"stage":    {Type: "choice", Instructions: "Which stage?", Criteria: map[string]string{"execute": "a concrete change to make now", "plan": "steps missing"}},
+		},
+	})
+	if err != nil || classified.StopReason != "stop" || len(classified.Answers) != 2 || classified.ErrorMessage != "" {
+		t.Fatalf("classify = %+v, %v", classified, err)
+	}
+	if stage := classified.Answers["stage"]; stage.Type != "choice" || stage.Choice != "execute" || stage.Confidence != 0.8 || len(stage.Probabilities) != 2 || stage.Probabilities["execute"] != 0.9 {
+		t.Fatalf("choice answer = %+v", stage)
+	}
+	if followup := classified.Answers["followup"]; followup.Type != "bool" || followup.Probability != 0.1 || followup.Choice != "" || followup.Probabilities != nil {
+		t.Fatalf("bool answer = %+v", followup)
+	}
+	expectWire(t, h, 0, rpc.MethodModelsClassify, `{"model":{"provider":"cloudflare-workers-ai","id":"@cf/cloudflare/clef-flash"},"state":{"prompt":"Change the retry delay"},"questions":{"followup":{"type":"bool","instructions":"Is it a reply?","criteria":{"false":"A new request","true":"A reply"}},"stage":{"type":"choice","instructions":"Which stage?","criteria":{"execute":"a concrete change to make now","plan":"steps missing"}}}}`)
+	h.fake.ClassifyFn = func(context.Context, ports.ClassifyRequest) (ports.ClassifyResult, error) {
+		return ports.ClassifyResult{}, errors.New("adapter is gone")
+	}
+	if _, err := classifier.Classify(ctx, ports.ClassifyRequest{}); err == nil || err.Error() != "adapter is gone" {
+		t.Fatalf("classify error = %v", err)
 	}
 
 	tools := host.Tools()
@@ -287,6 +345,9 @@ func TestRemoteHostFailsClosed(t *testing.T) {
 	if _, ok := models.Find("zai", "glm-5.4"); ok {
 		t.Fatal("find must fail closed")
 	}
+	if _, ok := models.(ports.ModelInfoer).Info("zai", "glm-5.4"); ok {
+		t.Fatal("info must fail closed")
+	}
 	if models.SetModel(ports.ModelRef{Provider: "zai", ID: "glm-5.4"}) {
 		t.Fatal("setModel must fail closed")
 	}
@@ -296,6 +357,9 @@ func TestRemoteHostFailsClosed(t *testing.T) {
 	}
 	if _, err := models.Complete(ctx, ports.CompleteRequest{}); err == nil {
 		t.Fatal("complete must surface the transport error")
+	}
+	if _, err := models.(ports.ModelClassifier).Classify(ctx, ports.ClassifyRequest{}); err == nil {
+		t.Fatal("classify must surface the transport error")
 	}
 	tools := host.Tools()
 	if tools.All() != nil || tools.Active() != nil {
@@ -311,5 +375,42 @@ func TestRemoteHostFailsClosed(t *testing.T) {
 	}
 	if id := env.NewID(); len(id) != 36 || strings.Contains(id, "adapter") {
 		t.Fatalf("newId must fall back to a local id: %q", id)
+	}
+}
+
+type chatOnly struct {
+	ports.Models
+}
+
+type chatOnlyHost struct {
+	*portstest.Fake
+}
+
+func (h chatOnlyHost) Models() ports.Models {
+	return chatOnly{h.Fake}
+}
+
+func TestAdapterClassifyFailsClosedWithoutAClassifier(t *testing.T) {
+	fake := portstest.New(t.TempDir(), t.TempDir())
+	fake.ClassifyFn = func(context.Context, ports.ClassifyRequest) (ports.ClassifyResult, error) {
+		t.Fatal("a host whose models only chat must not be asked to classify")
+		return ports.ClassifyResult{}, nil
+	}
+	adapter := rpctest.NewAdapter(chatOnlyHost{fake})
+	res, err := adapter.Serve(context.Background(), rpc.MethodModelsClassify, json.RawMessage(`{"ctx":"c","model":{"provider":"zai","id":"glm-5.3-flash"},"state":{"prompt":"x"},"questions":{"stage":{"type":"choice","instructions":"?","criteria":{"execute":"now"}}}}`))
+	classified, ok := res.(ports.ClassifyResult)
+	if err != nil || !ok || classified.StopReason != "error" || classified.ErrorMessage != "models do not classify" || classified.Answers != nil {
+		t.Fatalf("classify = %+v (%T), %v", res, res, err)
+	}
+
+	fake.ClassifyFn = func(_ context.Context, req ports.ClassifyRequest) (ports.ClassifyResult, error) {
+		if req.Model != (ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"}) || req.State["prompt"] != "x" || req.Questions["stage"].Criteria == nil {
+			t.Fatalf("request = %+v", req)
+		}
+		return ports.ClassifyResult{StopReason: "error", ErrorMessage: "classifier model not found"}, nil
+	}
+	res, err = rpctest.NewAdapter(fake).Serve(context.Background(), rpc.MethodModelsClassify, json.RawMessage(`{"ctx":"c","model":{"provider":"zai","id":"glm-5.3-flash"},"state":{"prompt":"x"},"questions":{"stage":{"type":"choice","instructions":"?","criteria":{"execute":"now"}}}}`))
+	if classified, ok = res.(ports.ClassifyResult); err != nil || !ok || classified.StopReason != "error" || classified.ErrorMessage != "classifier model not found" || classified.Answers != nil {
+		t.Fatalf("classify = %+v, %v", res, err)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/quota"
+	"github.com/sonroyaalmerol/snry-ai-logic/router"
 	"github.com/sonroyaalmerol/snry-ai-logic/routing"
 	"github.com/sonroyaalmerol/snry-ai-logic/workflow"
 )
@@ -43,7 +45,7 @@ type ImplementResult struct {
 }
 
 func RunImplementer(ctx context.Context, runner Runner, cfg Config, agentDir, model, prompt, cwd string, feed *Feed) (ImplementResult, error) {
-	if strings.HasPrefix(model, "antigravity/") {
+	if cfg.models().IsAntigravity(model) {
 		return runAntigravityImplementer(ctx, runner, model, prompt, cwd, feed)
 	}
 	return runPiImplementer(ctx, runner, cfg, agentDir, model, prompt, cwd, feed)
@@ -191,9 +193,7 @@ func (w *ImplementWorker) skipSet() map[string]bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	out := make(map[string]bool, len(w.skipped))
-	for k, v := range w.skipped {
-		out[k] = v
-	}
+	maps.Copy(out, w.skipped)
 	return out
 }
 
@@ -238,21 +238,52 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		plan = string(planBytes)
 	}
 	skipped := w.skipSet()
-	choice, err := routing.PickImplementer(ctx, host.Models(), w.deps.Doer, w.deps.Endpoints, skipped, w.geminiCheck)
+	cfg := w.deps.Config.models()
+	prompt := routing.ImplementerPrompt(string(taskBytes), plan, params.Prompt)
+	pick := routing.PickOptions{}
+	var routed routeTask
+	var decision router.Decision
+	if w.deps.routingEnabled() {
+		brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
+		routed = w.deps.routeTask(params.RunID, RouterStageExecute, brief, cfg.Implementers)
+		pick = routing.PickOptions{
+			Stage:  RouterStageExecute,
+			Prompt: brief,
+			Demote: routed.exclude,
+			Router: func(ctx context.Context, _, text string, keys []string) router.Decision {
+				decision = routed.decide(ctx, w.deps, text, keys)
+				return decision
+			},
+		}
+	}
+	choice, err := routing.PickImplementerWith(ctx, cfg, host.Models(), w.deps.Doer, w.deps.Endpoints, skipped, w.geminiCheck, pick)
 	if err != nil {
 		return ToolResult{}, err
 	}
 	if choice.Model == "" {
+		details := map[string]any{"notes": choice.Notes}
+		if routed.key != "" {
+			details["router"] = routed.notes(decision)
+		}
 		return ToolResult{
 			Text:    fmt.Sprintf(NoImplementationModelFmt, strings.Join(choice.Notes, "; ")),
-			Details: map[string]any{"notes": choice.Notes},
+			Details: details,
 			IsError: true,
 		}, nil
 	}
 	model := choice.Model
+	var routerNotes []string
+	suffix := ""
+	if routed.key != "" {
+		routed.record(w.deps, model)
+		routerNotes = append(routed.notes(decision), choice.Notes[len(decision.Notes):]...)
+		suffix = routerSuffix(routerNotes)
+	}
 	logPath := filepath.Join(run, "04_execute", "output", fmt.Sprintf(ImplementLogFmt, time.Now().UnixMilli()))
 	feed := CreateFeed(host.UI(), w.deps.Widgets, fmt.Sprintf(ImplementerFeedLabelFmt, model), logPath, onUpdate)
-	prompt := routing.ImplementerPrompt(string(taskBytes), plan, params.Prompt)
+	for _, note := range routerNotes {
+		feed.Add(note)
+	}
 	result, runErr := RunImplementer(ctx, runner, w.deps.Config, store.AgentDir, model, prompt, cwd, feed)
 	feed.Finish(FeedDone)
 	if runErr != nil {
@@ -267,6 +298,9 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		changed = NoWorkingTreeChanges
 	}
 	details := map[string]any{"model": model, "edits": result.Edits}
+	if routed.key != "" {
+		details["router"] = routerNotes
+	}
 	if !result.OK {
 		if ctx.Err() == nil && !result.Killed && implementerQuotaRe.MatchString(result.Error) {
 			w.skipProvider(routing.ProviderOf(model))
@@ -276,7 +310,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			next = ProviderSkippedNote
 		}
 		return ToolResult{
-			Text:    fmt.Sprintf(ImplementerFailedFmt, model, result.Error, next, feed.Path(), changed),
+			Text:    fmt.Sprintf(ImplementerFailedFmt, model, result.Error, next, feed.Path(), changed) + suffix,
 			Details: details,
 			IsError: true,
 		}, nil
@@ -293,7 +327,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		"model":    model,
 	})
 	return ToolResult{
-		Text:    fmt.Sprintf(ImplementationDoneFmt, model, result.Edits, artifact, feed.Path(), report, changed),
+		Text:    fmt.Sprintf(ImplementationDoneFmt, model, result.Edits, artifact, feed.Path(), report, changed) + suffix,
 		Details: details,
 	}, nil
 }

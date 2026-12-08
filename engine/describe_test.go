@@ -1,11 +1,16 @@
 package engine_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/engine"
+	"github.com/sonroyaalmerol/snry-ai-logic/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/workflow"
 )
@@ -72,7 +77,7 @@ func TestDescribeTools(t *testing.T) {
 		t.Fatalf("mwp_start metadata = %+v", byName["mwp_start"])
 	}
 	agy := byName["agy_worker"]
-	if agy.Label != worker.ToolAgyWorkerLabel || agy.Description != worker.ToolAgyWorkerDescription || agy.PromptSnippet != worker.ToolAgyWorkerSnippet || agy.ExecutionMode != "sequential" {
+	if agy.Label != worker.ToolAgyWorkerLabel || agy.Description != worker.AgyWorkerDescription(modelconfig.Default()) || agy.PromptSnippet != worker.ToolAgyWorkerSnippet || agy.ExecutionMode != "sequential" {
 		t.Fatalf("agy_worker = %+v", agy)
 	}
 	if !slices.Equal(agy.PromptGuidelines, []string{worker.ToolAgyWorkerGuidelines, worker.ToolAgyWorkerGuideline2}) {
@@ -137,7 +142,7 @@ func TestDescribeSchemas(t *testing.T) {
 	if prompt := agy.Properties["prompt"]; *prompt.MinLength != 1 || *prompt.MaxLength != 8000 || prompt.Description != worker.ParamAgyPromptDesc {
 		t.Fatalf("agy_worker.prompt = %+v", prompt)
 	}
-	if model := agy.Properties["model"]; !slices.Equal(model.Enum, []string{"hydrogen", "carbon", "glm", "mimo", "go"}) || model.Description != worker.ParamAgyModelDesc {
+	if model := agy.Properties["model"]; !slices.Equal(model.Enum, modelconfig.Default().ModelAliases()) || model.Description != worker.AgyModelParamDesc(modelconfig.Default()) {
 		t.Fatalf("agy_worker.model = %+v", model)
 	}
 	if stage := agy.Properties["stage"]; !slices.Equal(stage.Enum, []string{"discover", "review"}) || stage.Description != worker.ParamAgyStageDesc {
@@ -195,7 +200,7 @@ func TestDescribeSchemasMatchTypeBoxShape(t *testing.T) {
 }
 
 func TestDescribeWithoutEngine(t *testing.T) {
-	raw, err := json.Marshal(engine.Describe())
+	raw, err := json.Marshal(engine.Describe(modelconfig.Default()))
 	must(t, err)
 	withEngine, err := json.Marshal(engine.New(newEnv(t).fake, nil, nil, engine.Config{}).Describe())
 	must(t, err)
@@ -238,5 +243,69 @@ func TestDescribeCommands(t *testing.T) {
 	must(t, json.Unmarshal(raw, &round))
 	if len(round["tools"].([]any)) != 5 || len(round["commands"].([]any)) != 8 {
 		t.Fatalf("json = %s", raw)
+	}
+}
+
+func encodeDescription(t *testing.T, desc engine.Description) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	must(t, encoder.Encode(desc))
+	return buf.Bytes()
+}
+
+func TestDescribeDefaultGolden(t *testing.T) {
+	want, err := os.ReadFile(filepath.Join("testdata", "describe-default.json"))
+	must(t, err)
+	cases := map[string]engine.Description{
+		"package func with a zero config": engine.Describe(modelconfig.Config{}),
+		"package func with the defaults":  engine.Describe(modelconfig.Default()),
+		"engine with a zero config":       engine.New(newEnv(t).fake, nil, nil, engine.Config{}).Describe(),
+	}
+	for name, desc := range cases {
+		if got := encodeDescription(t, desc); !bytes.Equal(got, want) {
+			t.Fatalf("%s: describe = %s\nwant the golden file testdata/describe-default.json", name, got)
+		}
+	}
+}
+
+func TestDescribeFollowsModelConfig(t *testing.T) {
+	cfg := modelconfig.Default()
+	cfg.Scouts = append([]modelconfig.Scout{{Alias: "zz", Model: "zai/custom-flash", ProviderLabel: "Z.ai", Label: "Custom Flash"}}, cfg.Scouts...)
+	cfg.Antigravity.Tiers = []modelconfig.Tier{{Alias: "neon", Model: "gemini-x"}}
+	cfg.Reviewer = modelconfig.Reviewer{Model: "prov/custom-reviewer", ProviderLabel: "Prov", Label: "Custom-Reviewer"}
+	must(t, cfg.Validate())
+
+	desc := engine.New(newEnv(t).fake, nil, nil, engine.Config{Models: cfg}).Describe()
+	if got, want := encodeDescription(t, desc), encodeDescription(t, engine.Describe(cfg)); !bytes.Equal(got, want) {
+		t.Fatalf("engine describe = %s\nwant %s", got, want)
+	}
+	var agy engine.ToolSpec
+	for _, tool := range desc.Tools {
+		if tool.Name == "agy_worker" {
+			agy = tool
+		}
+	}
+	want := "Read-only worker. Exploration and questions about committed source go to the fast quota-checked scout (Z.ai Custom Flash first). Reviews (staged, or with reviewPaths, or model neon) go to Antigravity; the picker can offer Prov Custom-Reviewer for a scoped tracked diff."
+	if agy.Description != want {
+		t.Fatalf("agy_worker description = %q\nwant %q", agy.Description, want)
+	}
+	if !strings.Contains(string(agy.Parameters), `"model":{"type":"string","enum":["neon","zz","glm","mimo","go"],"description":`) {
+		t.Fatalf("agy_worker schema = %s", agy.Parameters)
+	}
+	model := parseSchema(t, agy.Parameters).Properties["model"]
+	if !slices.Equal(model.Enum, []string{"neon", "zz", "glm", "mimo", "go"}) {
+		t.Fatalf("agy_worker.model enum = %q", model.Enum)
+	}
+	want = "Discovery: omit for quota selection or request zz (Z.ai), glm (Z.ai), mimo (Ollama), or go (OpenCode Go). Review: neon (default); choosing it for standalone work requests an Antigravity audit."
+	if model.Description != want {
+		t.Fatalf("agy_worker.model description = %q\nwant %q", model.Description, want)
+	}
+
+	broken := cfg
+	broken.Scouts = nil
+	if got := engine.Describe(broken); !bytes.Equal(encodeDescription(t, got), encodeDescription(t, engine.Describe(modelconfig.Default()))) {
+		t.Fatalf("a config without scouts falls back to the defaults")
 	}
 }

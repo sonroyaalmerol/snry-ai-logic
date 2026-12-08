@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/availability"
+	"github.com/sonroyaalmerol/snry-ai-logic/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/workflow"
 )
@@ -43,7 +44,7 @@ const (
 	schemaMWPStart        = `{"type":"object","required":["task"],"properties":{"task":{"type":"string","minLength":1,"maxLength":%d},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"context":{"type":"string","maxLength":%d,"description":%s}}}`
 	schemaMWPControl      = `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":%s},"brief":{"type":"string","maxLength":%d,"description":%s}}}`
 	schemaMWPHandoff      = `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1,"maxLength":%d},"outcome":{"type":"string","enum":["advance","done","blocked"],"description":%s}}}`
-	schemaAgyWorker       = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":8000,"description":%s},"model":{"type":"string","enum":["hydrogen","carbon","glm","mimo","go"],"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s}},"additionalProperties":false}`
+	schemaAgyWorker       = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":8000,"description":%s},"model":{"type":"string","enum":%s,"description":%s},"stage":{"type":"string","enum":["discover","review"],"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s},"reviewPaths":{"type":"array","items":{"type":"string","minLength":1,"maxLength":240},"minItems":1,"maxItems":16,"description":%s}},"additionalProperties":false}`
 	schemaImplementWorker = `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":16384,"description":%s},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":%s}}}`
 )
 
@@ -70,7 +71,12 @@ func inactive() *bool {
 	return &value
 }
 
-func toolSpecs() []ToolSpec {
+func stringEnum(values []string) json.RawMessage {
+	raw, _ := json.Marshal(values)
+	return raw
+}
+
+func toolSpecs(models modelconfig.Config) []ToolSpec {
 	return []ToolSpec{
 		{
 			Name:        ToolMWPStart,
@@ -100,11 +106,11 @@ func toolSpecs() []ToolSpec {
 		{
 			Name:             worker.ToolAgyWorkerName,
 			Label:            worker.ToolAgyWorkerLabel,
-			Description:      worker.ToolAgyWorkerDescription,
+			Description:      worker.AgyWorkerDescription(models),
 			PromptSnippet:    worker.ToolAgyWorkerSnippet,
 			PromptGuidelines: []string{worker.ToolAgyWorkerGuidelines, worker.ToolAgyWorkerGuideline2},
 			Parameters: schema(schemaAgyWorker,
-				worker.ParamAgyPromptDesc, worker.ParamAgyModelDesc, worker.ParamAgyStageDesc,
+				worker.ParamAgyPromptDesc, stringEnum(models.ModelAliases()), worker.AgyModelParamDesc(models), worker.ParamAgyStageDesc,
 				worker.ParamAgyRunIDDesc, worker.ParamAgyReviewPathsDesc,
 			),
 			ExecutionMode: ExecutionSequential,

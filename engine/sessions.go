@@ -40,7 +40,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	}
 	switch ev.ToolName {
 	case "agy_worker":
-		return bindStageWorker(marker, ev.Input)
+		return bindStageWorker(marker, ev.Input, e.cfg.Models.IsReviewTier)
 	case "implement_worker":
 		if marker.Stage != workflow.StageExecute {
 			return &workflow.Block{Block: true, Reason: workflow.ErrImplementWorkerStage}, nil
@@ -81,7 +81,7 @@ func cloneInput(input map[string]any) map[string]any {
 	return out
 }
 
-func bindStageWorker(marker ports.Marker, input map[string]any) (*workflow.Block, map[string]any) {
+func bindStageWorker(marker ports.Marker, input map[string]any, isReviewTier func(string) bool) (*workflow.Block, map[string]any) {
 	var params workflow.WorkerParams
 	if _, present := input["stage"]; present {
 		stage, _ := input["stage"].(string)
@@ -105,7 +105,7 @@ func bindStageWorker(marker ports.Marker, input map[string]any) (*workflow.Block
 		}
 		params.ReviewPaths = paths
 	}
-	if block := workflow.BindStageWorker(marker, &params); block != nil {
+	if block := workflow.BindStageWorker(marker, &params, isReviewTier); block != nil {
 		return block, nil
 	}
 	out := cloneInput(input)
@@ -126,6 +126,9 @@ func (e *Engine) OnInput(ctx context.Context, ev InputEvent) InputResult {
 	}
 	if e.onInputAvailability(ctx, ev) {
 		return InputResult{Action: InputHandled}
+	}
+	if res, ok := e.onInputRouter(ctx, ev); ok {
+		return res
 	}
 	return e.onInputSessions(ctx, ev)
 }
@@ -694,27 +697,32 @@ func (e *Engine) mwpControl(raw json.RawMessage) (ToolResult, error) {
 	if !ok {
 		return ToolResult{}, fmt.Errorf(ErrInvalidStageFmt, *p.Stage)
 	}
-	if problem := workflow.JumpProblem(marker.Stage, target, p.Brief); problem != "" {
-		return ToolResult{}, errors.New(problem)
-	}
-	brief := ""
-	if p.Brief != nil {
-		brief = strings.TrimSpace(*p.Brief)
-	}
-	if target > marker.Stage {
-		if err := writeSeed(e.store.ArtifactPath(marker.ID, target-1), brief); err != nil {
-			return ToolResult{}, err
-		}
-	} else if brief != "" {
-		if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(RedoNoteFmt, workflow.Stages[target].Label, brief)); err != nil {
-			return ToolResult{}, err
-		}
-	}
-	if _, err := e.store.UpdateState(marker.ID, func(st *runstore.State) { st.Jump = &target }); err != nil {
+	if err := e.jumpLocked(marker, target, p.Brief); err != nil {
 		return ToolResult{}, err
 	}
 	e.setHandoffReady(session)
 	return reply(fmt.Sprintf(ReplySwitchingFmt, workflow.Stages[target].Label), true)
+}
+
+func (e *Engine) jumpLocked(marker ports.Marker, target int, brief *string) error {
+	if problem := workflow.JumpProblem(marker.Stage, target, brief); problem != "" {
+		return errors.New(problem)
+	}
+	text := ""
+	if brief != nil {
+		text = strings.TrimSpace(*brief)
+	}
+	if target > marker.Stage {
+		if err := writeSeed(e.store.ArtifactPath(marker.ID, target-1), text); err != nil {
+			return err
+		}
+	} else if text != "" {
+		if _, err := e.store.AppendNote(marker.ID, "overrides.md", fmt.Sprintf(RedoNoteFmt, workflow.Stages[target].Label, text)); err != nil {
+			return err
+		}
+	}
+	_, err := e.store.UpdateState(marker.ID, func(st *runstore.State) { st.Jump = &target })
+	return err
 }
 
 func writeSeed(path, brief string) error {

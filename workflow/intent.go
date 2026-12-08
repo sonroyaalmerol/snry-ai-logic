@@ -28,9 +28,12 @@ func ShouldStartWorkflow(input string) bool {
 	if loc == nil {
 		return false
 	}
-	rest := strings.TrimSpace(text[loc[1]:])
-	if vagueRe.MatchString(rest) {
+	if IsVague(text[loc[1]:]) {
 		return false
 	}
 	return len(strings.Split(text, " ")) >= 5 && largerTaskRe.MatchString(text)
+}
+
+func IsVague(input string) bool {
+	return vagueRe.MatchString(strings.Join(strings.Fields(input), " "))
 }
