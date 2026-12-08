@@ -645,6 +645,54 @@ func TestConnServeHonoursContext(t *testing.T) {
 	}
 }
 
+func TestConnServeWaitsForHandlersAfterCancel(t *testing.T) {
+	inR, inW := io.Pipe()
+	t.Cleanup(func() { _ = inW.Close() })
+	conn := rpc.NewConn(inR, io.Discard)
+	t.Cleanup(conn.Close)
+	started := make(chan struct{}, 2)
+	var finished atomic.Bool
+	conn.SetHandler(func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		finished.Store(true)
+		return nil, ctx.Err()
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- conn.Serve(ctx) }()
+	if _, err := io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"hang"}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("inbound handler never started")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("serve = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve ignored its context")
+	}
+	if !finished.Load() {
+		t.Fatal("serve returned before the cancelled inbound handler finished")
+	}
+	go func() {
+		_, _ = io.WriteString(inW, `{"jsonrpc":"2.0","id":2,"method":"hang"}`+"\n"+`{"jsonrpc":"2.0","method":"tool.update","params":{"text":"late"}}`+"\n")
+	}()
+	select {
+	case <-started:
+		t.Fatal("a frame that arrives after Serve was cancelled must be dropped")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestConnSerializedWrites(t *testing.T) {
 	coreIn, peerOut := io.Pipe()
 	peerIn, coreOut := io.Pipe()

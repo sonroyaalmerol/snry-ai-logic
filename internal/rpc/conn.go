@@ -196,6 +196,7 @@ func (c *Conn) Serve(ctx context.Context) error {
 		return err
 	case <-ctx.Done():
 		c.Close()
+		c.handlers.Wait()
 		return ctx.Err()
 	}
 }
@@ -304,6 +305,16 @@ func responseID(raw json.RawMessage) (uint64, bool) {
 	return 0, false
 }
 
+func (c *Conn) admit() bool {
+	select {
+	case <-c.closed:
+		return false
+	default:
+		c.handlers.Add(1)
+		return true
+	}
+}
+
 func (c *Conn) notify(method string, params json.RawMessage) {
 	if method == MethodCancel {
 		var p struct {
@@ -322,11 +333,11 @@ func (c *Conn) notify(method string, params json.RawMessage) {
 	}
 	c.mu.Lock()
 	handler := c.handler
+	ok := handler != nil && c.admit()
 	c.mu.Unlock()
-	if handler == nil {
+	if !ok {
 		return
 	}
-	c.handlers.Add(1)
 	go func() {
 		defer c.handlers.Done()
 		_, _ = handler(c.lifetime, method, params)
@@ -337,10 +348,14 @@ func (c *Conn) invoke(id json.RawMessage, method string, params json.RawMessage)
 	key := string(bytes.TrimSpace(id))
 	ctx, cancel := context.WithCancel(c.lifetime)
 	c.mu.Lock()
+	if !c.admit() {
+		c.mu.Unlock()
+		cancel()
+		return
+	}
 	c.in[key] = cancel
 	handler := c.handler
 	c.mu.Unlock()
-	c.handlers.Add(1)
 	go func() {
 		defer c.handlers.Done()
 		defer func() {
