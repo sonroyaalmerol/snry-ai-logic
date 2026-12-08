@@ -11,9 +11,9 @@ import (
 	"testing"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
 const (
@@ -85,7 +85,7 @@ func TestScoutOutputOverflowKeepsFinalAnswer(t *testing.T) {
 func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
 	e := newEnv(t)
 	run := e.stagedRun(true)
-	store := runstore.New(e.agentDir)
+	store := workflow.New(e.agentDir)
 	ctx := context.Background()
 	e.set(func() { e.geminiRemaining = 0.5 })
 	filler := strings.Repeat(agyFiller, overflowN)

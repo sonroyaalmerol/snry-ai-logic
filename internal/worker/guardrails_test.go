@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
 func TestGuardrails_WriteWorkerArtifact(t *testing.T) {
@@ -228,7 +228,7 @@ func TestGuardrails_ExecStream(t *testing.T) {
 func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 	e := newEnv(t)
 	run := e.stagedRun(true)
-	store := runstore.New(e.agentDir)
+	store := workflow.New(e.agentDir)
 	ctx := context.Background()
 
 	_, err := e.agy.Execute(ctx, reviewParams("../auth.json"), nil)
@@ -655,7 +655,7 @@ func TestAgyWorkerTruncatedAndKilled(t *testing.T) {
 
 func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	e := newEnv(t)
-	store := runstore.New(e.agentDir)
+	store := workflow.New(e.agentDir)
 	ctx := context.Background()
 	e.stagedRun(false)
 	e.runner.Reset()
@@ -773,7 +773,7 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 func TestAgyWorkerHandoffTruncation(t *testing.T) {
 	e := newEnv(t)
 	e.stagedRun(true)
-	store := runstore.New(e.agentDir)
+	store := workflow.New(e.agentDir)
 	e.set(func() {
 		e.geminiRemaining = 0.8
 		e.agyResponse = strings.Repeat("finding\n", 1000)

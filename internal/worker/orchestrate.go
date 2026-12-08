@@ -14,7 +14,6 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
@@ -45,7 +44,7 @@ type Deps struct {
 	Runner    Runner
 	Doer      availability.Doer
 	Endpoints availability.Endpoints
-	Store     runstore.Store
+	Store     workflow.Store
 	Config    Config
 	Widgets   *Widgets
 
@@ -486,10 +485,10 @@ type saveStagedOpts struct {
 	suffix    string
 }
 
-func (w *AgyWorker) saveStagedResult(host ports.Host, store runstore.Store, opts saveStagedOpts) (ToolResult, error) {
+func (w *AgyWorker) saveStagedResult(host ports.Host, store workflow.Store, opts saveStagedOpts) (ToolResult, error) {
 	run := opts.run
 	if run == "" {
-		_, root, err := store.CreateRun(runstore.CreateRunOpts{Cwd: opts.cwd})
+		_, root, err := store.CreateRun(workflow.CreateRunOpts{Cwd: opts.cwd})
 		if err != nil {
 			return ToolResult{}, err
 		}

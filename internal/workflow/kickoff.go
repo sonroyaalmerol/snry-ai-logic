@@ -1,15 +1,13 @@
-package runstore
+package workflow
 
 import (
 	"fmt"
 	"path/filepath"
 	"strings"
-
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
 func (s Store) Kickoff(id string, stage int) (string, error) {
-	if !workflow.ValidStage(stage) {
+	if !ValidStage(stage) {
 		return "", fmt.Errorf("invalid stage %d", stage)
 	}
 	prior := ""
@@ -37,7 +35,7 @@ func (s Store) Kickoff(id string, stage int) (string, error) {
 	parts := []string{
 		fmt.Sprintf(
 			KickoffHeadFmt,
-			workflow.Stages[stage].Label,
+			Stages[stage].Label,
 			id,
 			s.ContractPath(stage),
 			filepath.Join(s.RunDir(id), "task.md"),

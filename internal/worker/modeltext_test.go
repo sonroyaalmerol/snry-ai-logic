@@ -9,9 +9,9 @@ import (
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
 const (
@@ -28,7 +28,7 @@ func (e *env) useModels(models modelconfig.Config) {
 		Runner:    e.runner,
 		Doer:      availability.DefaultDoer(),
 		Endpoints: e.endpoints,
-		Store:     runstore.New(e.agentDir),
+		Store:     workflow.New(e.agentDir),
 		Widgets:   e.widgets,
 		Config:    worker.Config{Models: models},
 	}
@@ -232,7 +232,7 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 	cfg := modelconfig.Default()
 	cfg.Implementers = []string{"zai/glm-5.4", "antigravity/gemini-4-carbon-medium"}
 	e.useModels(cfg)
-	run := runstore.New(e.agentDir).RunDir("run-cstm1")
+	run := workflow.New(e.agentDir).RunDir("run-cstm1")
 	write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
 	write(t, filepath.Join(run, "task.md"), "Fix retry\n")
 	ctx := context.Background()

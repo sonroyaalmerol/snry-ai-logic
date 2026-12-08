@@ -14,9 +14,9 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
 var livebenchCategories = []string{"reasoning", "coding", "long_agentic", "browser", "data_analysis", "research", "design"}
@@ -60,7 +60,7 @@ func (e *env) enableRouter(t *testing.T, snap router.Snapshot, mutate func(*mode
 		Runner:     e.runner,
 		Doer:       availability.DefaultDoer(),
 		Endpoints:  e.endpoints,
-		Store:      runstore.New(e.agentDir),
+		Store:      workflow.New(e.agentDir),
 		Widgets:    e.widgets,
 		Config:     worker.Config{Models: cfg},
 		Escalator:  router.NewEscalator(),
@@ -100,7 +100,7 @@ func TestRouter_ImplementWorkerPicksTheFavouredModel(t *testing.T) {
 		"deepseek-v4.1-flash":    scoreRow(70, 70),
 	}), nil)
 	calls := e.scriptDecider(`{"c":"coding","p":0.9}`)
-	store := runstore.New(e.agentDir)
+	store := workflow.New(e.agentDir)
 	run := store.RunDir("run-route1")
 	write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
 	write(t, filepath.Join(run, "task.md"), "Fix retry\n")
@@ -236,7 +236,7 @@ func TestRouter_ImplementerFavouredNotReadyFallsThrough(t *testing.T) {
 		block.RetryFloorStep = &step
 		block.WorkerCandidates = []string{"ollama-cloud/kimi-k2.7-code", "zai/glm-5.4"}
 	})
-	run := runstore.New(e.agentDir).RunDir("run-route3")
+	run := workflow.New(e.agentDir).RunDir("run-route3")
 	write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
 	write(t, filepath.Join(run, "task.md"), "Fix retry\n")
 	e.set(func() {
@@ -446,7 +446,7 @@ func TestRouter_DisabledLeavesTheAgyWorkerAlone(t *testing.T) {
 		e.ollamaRemaining = 8
 		e.goLimited = false
 	})
-	bare := worker.Deps{Host: e.fake, Runner: e.runner, Doer: availability.DefaultDoer(), Endpoints: e.endpoints, Store: runstore.New(e.agentDir), Config: worker.Config{Models: func() modelconfig.Config {
+	bare := worker.Deps{Host: e.fake, Runner: e.runner, Doer: availability.DefaultDoer(), Endpoints: e.endpoints, Store: workflow.New(e.agentDir), Config: worker.Config{Models: func() modelconfig.Config {
 		cfg := modelconfig.Default()
 		cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 		return cfg

@@ -18,7 +18,6 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
@@ -41,7 +40,7 @@ type env struct {
 	ctx      context.Context
 	agentDir string
 	project  string
-	store    runstore.Store
+	store    workflow.Store
 	fake     *portstest.Fake
 	runner   *workertest.Runner
 	engine   *engine.Engine
@@ -70,7 +69,7 @@ func newEnv(t *testing.T) *env {
 		ctx:             context.Background(),
 		agentDir:        agentDir,
 		project:         project,
-		store:           runstore.New(agentDir),
+		store:           workflow.New(agentDir),
 		zaiUsed:         0,
 		ollamaRemaining: 8,
 		agyResponse:     "No actionable findings.",
@@ -208,7 +207,7 @@ func (e *env) runIDs() []string {
 	return out
 }
 
-func (e *env) readState(id string) runstore.State {
+func (e *env) readState(id string) workflow.State {
 	e.t.Helper()
 	st, err := e.store.ReadState(id)
 	must(e.t, err)
@@ -217,7 +216,7 @@ func (e *env) readState(id string) runstore.State {
 
 func (e *env) marker() ports.Marker {
 	e.t.Helper()
-	marker, ok := runstore.StageMarker(e.fake)
+	marker, ok := workflow.StageMarker(e.fake)
 	if !ok {
 		e.t.Fatalf("no stage marker in session")
 	}

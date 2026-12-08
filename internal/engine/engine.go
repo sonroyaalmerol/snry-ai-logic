@@ -10,8 +10,8 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
 type Config struct {
@@ -78,7 +78,7 @@ type modelFailure struct {
 type queuedTask struct {
 	Task      string
 	SessionID string
-	Prior     *runstore.PriorRef
+	Prior     *workflow.PriorRef
 	Stage     int
 	Context   *string
 }
@@ -89,7 +89,7 @@ type Engine struct {
 	doer     availability.Doer
 	cfg      Config
 	agentDir string
-	store    runstore.Store
+	store    workflow.Store
 	agy      *worker.AgyWorker
 	impl     *worker.ImplementWorker
 	retry    *router.Escalator
@@ -119,7 +119,7 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 		Runner:    runner,
 		Doer:      doer,
 		Endpoints: cfg.Endpoints,
-		Store:     runstore.New(agentDir),
+		Store:     workflow.New(agentDir),
 		Config: worker.Config{
 			PiBinary:        cfg.PiBinary,
 			ScoutExtension:  cfg.ScoutExtension,

@@ -1,4 +1,4 @@
-package runstore
+package workflow
 
 import (
 	"errors"
@@ -10,7 +10,6 @@ import (
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
 func TestGuardrails_Kickoff(t *testing.T) {
@@ -193,7 +192,7 @@ func TestGuardrails_ReceiptsAndResearchInputs(t *testing.T) {
 	if store.HasWorkerReceipt(fake, id, "discover") {
 		t.Fatal("expected false before any receipts")
 	}
-	fake.AppendEntry(workflow.WorkerReceiptType, map[string]any{
+	fake.AppendEntry(WorkerReceiptType, map[string]any{
 		"runId":    id,
 		"stage":    "discover",
 		"artifact": "research.md",
@@ -209,7 +208,7 @@ func TestGuardrails_ReceiptsAndResearchInputs(t *testing.T) {
 		t.Fatal("expected other runId receipt to be false")
 	}
 
-	researchOut := store.StageOutput(id, workflow.StageResearch)
+	researchOut := store.StageOutput(id, StageResearch)
 	firstPass := filepath.Join(researchOut, "scout.md")
 	secondPass := filepath.Join(researchOut, "scout-11111111-2222-4333-8444-555555555555.md")
 	for _, artifact := range []string{
@@ -221,7 +220,7 @@ func TestGuardrails_ReceiptsAndResearchInputs(t *testing.T) {
 		filepath.Join(researchOut, "sub", "scout.md"),
 		filepath.Join(researchOut, "scout-bad.md"),
 	} {
-		fake.AppendEntry(workflow.WorkerReceiptType, map[string]any{
+		fake.AppendEntry(WorkerReceiptType, map[string]any{
 			"runId":    id,
 			"stage":    "discover",
 			"artifact": artifact,
@@ -249,13 +248,13 @@ func TestCreateRunAndNotes(t *testing.T) {
 		Cwd:     project,
 		Task:    "Fix retry handling",
 		Context: "  Findings from audit  ",
-		Stage:   workflow.StageDesign,
+		Stage:   StageDesign,
 		Prior:   &PriorRef{ID: "run-5cMuph", Path: priorFile},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !workflow.ValidRunID(id) {
+	if !ValidRunID(id) {
 		t.Fatalf("CreateRun id = %q does not match run-XXXXXX", id)
 	}
 	info, err := os.Stat(root)
@@ -282,7 +281,7 @@ func TestCreateRunAndNotes(t *testing.T) {
 	if err != nil || string(priorData) != "prior findings\n" {
 		t.Fatalf("prior.md = %q, err = %v", priorData, err)
 	}
-	seedData, err := os.ReadFile(store.ArtifactPath(id, workflow.StageResearch))
+	seedData, err := os.ReadFile(store.ArtifactPath(id, StageResearch))
 	if err != nil || string(seedData) != "Findings from audit\n" {
 		t.Fatalf("seed artifact = %q, err = %v", seedData, err)
 	}
@@ -327,7 +326,7 @@ func TestStatePersistenceAndAssertActive(t *testing.T) {
 	zero := 0
 	initial := State{
 		SessionID:  "sess-1",
-		Stage:      workflow.StageDesign,
+		Stage:      StageDesign,
 		Recoveries: 1,
 		Jump:       &zero,
 	}
@@ -355,20 +354,20 @@ func TestStatePersistenceAndAssertActive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.SessionID != "sess-1" || got.Stage != workflow.StageDesign || got.Jump == nil || *got.Jump != 0 {
+	if got.SessionID != "sess-1" || got.Stage != StageDesign || got.Jump == nil || *got.Jump != 0 {
 		t.Fatalf("ReadState = %+v", got)
 	}
 
-	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: workflow.StageDesign}, "sess-1"); err != nil {
+	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: StageDesign}, "sess-1"); err != nil {
 		t.Fatalf("expected active session, got %v", err)
 	}
-	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: workflow.StageDesign}, "sess-2"); err == nil || err.Error() != ErrStageSessionClosed {
+	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: StageDesign}, "sess-2"); err == nil || err.Error() != ErrStageSessionClosed {
 		t.Fatalf("expected closed session error for wrong sessionId, got %v", err)
 	}
 	if _, err := store.UpdateState(id, func(st *State) { st.Completed = true }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: workflow.StageDesign}, "sess-1"); err == nil || err.Error() != ErrStageSessionClosed {
+	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: StageDesign}, "sess-1"); err == nil || err.Error() != ErrStageSessionClosed {
 		t.Fatalf("expected closed session error after completed, got %v", err)
 	}
 }
@@ -419,15 +418,15 @@ func TestSaveAndReadHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := store.SaveHandoff(id, workflow.StageResearch, "   "); err == nil || err.Error() != ErrSaveHandoffInvalid {
+	if _, err := store.SaveHandoff(id, StageResearch, "   "); err == nil || err.Error() != ErrSaveHandoffInvalid {
 		t.Fatalf("expected empty handoff error, got %v", err)
 	}
-	if _, err := store.SaveHandoff(id, workflow.StageResearch, strings.Repeat("a", workflow.HandoffBytes)); err == nil || err.Error() != ErrSaveHandoffInvalid {
+	if _, err := store.SaveHandoff(id, StageResearch, strings.Repeat("a", HandoffBytes)); err == nil || err.Error() != ErrSaveHandoffInvalid {
 		t.Fatalf("expected oversized handoff error (16384 + newline = 16385), got %v", err)
 	}
 
-	maxBody := strings.Repeat("a", workflow.HandoffBytes-1)
-	path, err := store.SaveHandoff(id, workflow.StageResearch, "  "+maxBody+"  ")
+	maxBody := strings.Repeat("a", HandoffBytes-1)
+	path, err := store.SaveHandoff(id, StageResearch, "  "+maxBody+"  ")
 	if err != nil {
 		t.Fatalf("expected 16384-byte handoff to save, got %v", err)
 	}
@@ -436,7 +435,7 @@ func TestSaveAndReadHandoff(t *testing.T) {
 		t.Fatalf("handoff stat mode = %v, err = %v", info, err)
 	}
 
-	gotPath, gotText, err := store.ReadHandoff(id, workflow.StageResearch)
+	gotPath, gotText, err := store.ReadHandoff(id, StageResearch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +446,7 @@ func TestSaveAndReadHandoff(t *testing.T) {
 	if err := os.WriteFile(path, []byte("   \n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.ReadHandoff(id, workflow.StageResearch); err == nil || err.Error() != ErrReadHandoffInvalid {
+	if _, _, err := store.ReadHandoff(id, StageResearch); err == nil || err.Error() != ErrReadHandoffInvalid {
 		t.Fatalf("expected invalid handoff on whitespace file, got %v", err)
 	}
 
@@ -459,7 +458,7 @@ func TestSaveAndReadHandoff(t *testing.T) {
 	if err := os.Symlink(other, path); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := store.ReadHandoff(id, workflow.StageResearch); err == nil || err.Error() != ErrReadHandoffInvalid {
+	if _, _, err := store.ReadHandoff(id, StageResearch); err == nil || err.Error() != ErrReadHandoffInvalid {
 		t.Fatalf("expected symlink handoff rejection, got %v", err)
 	}
 }
@@ -469,22 +468,22 @@ func TestStageMarker(t *testing.T) {
 	if _, ok := StageMarker(fake); ok {
 		t.Fatal("expected no marker initially")
 	}
-	fake.AppendEntry(workflow.MarkerType, map[string]any{"id": "bad-id", "stage": 0})
-	fake.AppendEntry(workflow.MarkerType, map[string]any{"id": "run-abc123", "stage": 9})
+	fake.AppendEntry(MarkerType, map[string]any{"id": "bad-id", "stage": 0})
+	fake.AppendEntry(MarkerType, map[string]any{"id": "run-abc123", "stage": 9})
 	if _, ok := StageMarker(fake); ok {
 		t.Fatal("expected invalid markers to be ignored")
 	}
-	fake.AppendEntry(workflow.MarkerType, ports.Marker{
+	fake.AppendEntry(MarkerType, ports.Marker{
 		ID:      "run-abc123",
-		Stage:   workflow.StageResearch,
+		Stage:   StageResearch,
 		Primary: &ports.Current{Provider: "zai", ID: "glm-5.4", Thinking: "high"},
 	})
-	fake.AppendEntry(workflow.MarkerType, ports.Marker{
+	fake.AppendEntry(MarkerType, ports.Marker{
 		ID:    "run-abc123",
-		Stage: workflow.StagePlan,
+		Stage: StagePlan,
 	})
 	got, ok := StageMarker(fake)
-	if !ok || got.ID != "run-abc123" || got.Stage != workflow.StagePlan {
+	if !ok || got.ID != "run-abc123" || got.Stage != StagePlan {
 		t.Fatalf("StageMarker = %+v, %v", got, ok)
 	}
 }

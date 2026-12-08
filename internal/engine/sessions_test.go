@@ -11,7 +11,6 @@ import (
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
@@ -76,7 +75,7 @@ func TestGuardrails_MWPStart(t *testing.T) {
 	e.beginStage()
 	e.expectStatus("MWP " + id + ": Research")
 	e.expectActive("read", "agy_worker", "mwp_handoff", "mwp_control")
-	kickoff := fmt.Sprintf("MWP Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(root, "task.md"), runstore.KickoffTail)
+	kickoff := fmt.Sprintf("MWP Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(root, "task.md"), workflow.KickoffTail)
 	e.expectMessage(kickoff, false)
 	started := e.fake.CustomEntries(workflow.StageStartedType)
 	if len(started) != 1 || string(started[0]) != fmt.Sprintf(`{"id":%q,"stage":0}`, id) {
@@ -120,7 +119,7 @@ func TestGuardrails_MWPStartEntryStageAndUsage(t *testing.T) {
 	e.expectStatus("MWP " + id + ": Design")
 	e.expectActive("read", "mwp_handoff", "mwp_control")
 	last := e.lastMessage()
-	kickoff := fmt.Sprintf("MWP Design (%s). Read this stage contract: %s. Task: %s; previous handoff: %s. %s", id, e.store.ContractPath(1), filepath.Join(e.store.RunDir(id), "task.md"), e.store.ArtifactPath(id, 0), runstore.KickoffTail)
+	kickoff := fmt.Sprintf("MWP Design (%s). Read this stage contract: %s. Task: %s; previous handoff: %s. %s", id, e.store.ContractPath(1), filepath.Join(e.store.RunDir(id), "task.md"), e.store.ArtifactPath(id, 0), workflow.KickoffTail)
 	if last.Text != kickoff {
 		t.Fatalf("kickoff = %q\nwant %q", last.Text, kickoff)
 	}
@@ -244,7 +243,7 @@ func TestGuardrails_MWPHandoffFinishAndFollowUp(t *testing.T) {
 		next = runs[1]
 	}
 	root := e.store.RunDir(next)
-	wantTask := "Fix the remaining flaky test\n" + fmt.Sprintf(runstore.FollowUpNoteFmt, id)
+	wantTask := "Fix the remaining flaky test\n" + fmt.Sprintf(workflow.FollowUpNoteFmt, id)
 	if got := readFile(t, filepath.Join(root, "task.md")); got != wantTask {
 		t.Fatalf("task.md = %q, want %q", got, wantTask)
 	}
@@ -543,12 +542,12 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 		}
 	}
 
-	expectBlock("read", map[string]any{"path": "retry.go"}, runstore.ErrReadResearchBlocked)
+	expectBlock("read", map[string]any{"path": "retry.go"}, workflow.ErrReadResearchBlocked)
 	expectPass("read", map[string]any{"path": researchFile})
 	expectPass("read", map[string]any{"path": "@" + researchFile})
 	expectPass("read", map[string]any{"path": e.store.ContractPath(0)})
-	expectBlock("read", map[string]any{"path": filepath.Join(e.project, ".git", "config")}, runstore.ErrReadResearchBlocked)
-	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, runstore.ErrReadResearchBlocked)
+	expectBlock("read", map[string]any{"path": filepath.Join(e.project, ".git", "config")}, workflow.ErrReadResearchBlocked)
+	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrReadResearchBlocked)
 	expectBlock("bash", map[string]any{"command": "ls"}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("edit", map[string]any{"path": "retry.go"}, workflow.ErrPreExecuteToolBlocked)
 	expectPass("mwp_handoff", map[string]any{"markdown": "x"})
@@ -572,9 +571,9 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectPass("read", map[string]any{"path": "retry.go"})
 	expectPass("read", map[string]any{"path": filepath.Join(e.project, "retry.go")})
 	expectPass("read", map[string]any{"path": researchFile})
-	expectBlock("read", map[string]any{"path": ".git/config"}, runstore.ErrReadStageBlocked)
-	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, runstore.ErrReadStageBlocked)
-	expectBlock("read", map[string]any{"path": filepath.Join(e.agentDir, "auth.json")}, runstore.ErrReadNotExist)
+	expectBlock("read", map[string]any{"path": ".git/config"}, workflow.ErrReadStageBlocked)
+	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrReadStageBlocked)
+	expectBlock("read", map[string]any{"path": filepath.Join(e.agentDir, "auth.json")}, workflow.ErrReadNotExist)
 	expectBlock("read", map[string]any{"path": 5}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("read", map[string]any{}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("agy_worker", map[string]any{"prompt": "x"}, workflow.ErrWorkerResearchOnly)
@@ -751,7 +750,7 @@ func TestGuardrails_MWPBeginInherit(t *testing.T) {
 	if got := e.lastMarkerEntry(); got != fmt.Sprintf(`{"id":%q,"stage":0,"primary":{"provider":"zai","id":"glm-5.4","thinking":"high"}}`, id) {
 		t.Fatalf("stage marker entry = %s", got)
 	}
-	e.expectMessage(fmt.Sprintf("MWP Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(e.store.RunDir(id), "task.md"), runstore.KickoffTail), false)
+	e.expectMessage(fmt.Sprintf("MWP Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(e.store.RunDir(id), "task.md"), workflow.KickoffTail), false)
 
 	must(t, e.engine.RunCommand(e.ctx, "mwp-begin", "--inherit"))
 	if len(e.fake.SetModels) != 1 {
@@ -840,7 +839,7 @@ func TestGuardrails_CommandsOutsideStage(t *testing.T) {
 	must(t, e.engine.RunCommand(e.ctx, "mwp-override", "note"))
 	e.expectNotify("warning", "Cannot record override: This stage session is closed. Resume the current MWP stage instead.")
 	_, err := e.execute("mwp_handoff", `{"markdown":"# x","outcome":"advance"}`)
-	expectError(t, err, runstore.ErrStageSessionClosed)
+	expectError(t, err, workflow.ErrStageSessionClosed)
 }
 
 func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {

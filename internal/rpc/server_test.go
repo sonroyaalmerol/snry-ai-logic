@@ -25,7 +25,6 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/rpc"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/rpc/rpctest"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
@@ -189,12 +188,12 @@ func (h *harness) methods() []string {
 
 func (h *harness) runDir() string {
 	h.t.Helper()
-	runs, err := os.ReadDir(runstore.New(h.agentDir).RunsDir())
+	runs, err := os.ReadDir(workflow.New(h.agentDir).RunsDir())
 	must(h.t, err)
 	if len(runs) != 1 {
 		h.t.Fatalf("runs = %d, want exactly one", len(runs))
 	}
-	return filepath.Join(runstore.New(h.agentDir).RunsDir(), runs[0].Name())
+	return filepath.Join(workflow.New(h.agentDir).RunsDir(), runs[0].Name())
 }
 
 func must(t *testing.T, err error) {
@@ -370,8 +369,8 @@ func TestServerCommandStartsNewSessionThroughSetupRun(t *testing.T) {
 		t.Fatalf("adapter → core requests = %+v", sent)
 	}
 	run := h.runDir()
-	if run != runstore.New(h.agentDir).RunDir(marker.ID) {
-		t.Fatalf("run dir = %s, want %s", run, runstore.New(h.agentDir).RunDir(marker.ID))
+	if run != workflow.New(h.agentDir).RunDir(marker.ID) {
+		t.Fatalf("run dir = %s, want %s", run, workflow.New(h.agentDir).RunDir(marker.ID))
 	}
 	state, err := os.ReadFile(filepath.Join(run, "state.json"))
 	must(t, err)

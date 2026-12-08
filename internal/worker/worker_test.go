@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
 var stampRe = regexp.MustCompile(`^\d\d:\d\d:\d\d$`)
@@ -386,7 +386,7 @@ func TestRunImplementerArgv(t *testing.T) {
 
 func TestImplementWorker(t *testing.T) {
 	e := newEnv(t)
-	store := runstore.New(e.agentDir)
+	store := workflow.New(e.agentDir)
 	ctx := context.Background()
 	run := store.RunDir("run-impl1")
 	write(t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
@@ -451,7 +451,7 @@ func TestImplementWorker(t *testing.T) {
 	if string(content) != "Model: antigravity/gemini-4-carbon-medium\n\nNo actionable findings.\n\nWorking tree:\nM retry.go\n" {
 		t.Fatalf("artifact = %q", content)
 	}
-	if !runstore.New(e.agentDir).HasWorkerReceipt(e.fake, "run-impl1", "implement") {
+	if !workflow.New(e.agentDir).HasWorkerReceipt(e.fake, "run-impl1", "implement") {
 		t.Fatalf("implement receipt missing")
 	}
 	last, _ := e.runner.Last()

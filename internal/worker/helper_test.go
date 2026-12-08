@@ -18,9 +18,9 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
 const (
@@ -84,7 +84,7 @@ func newEnv(t *testing.T) *env {
 		Runner:    e.runner,
 		Doer:      availability.DefaultDoer(),
 		Endpoints: e.endpoints,
-		Store:     runstore.New(agentDir),
+		Store:     workflow.New(agentDir),
 		Widgets:   e.widgets,
 	}
 	e.agy = worker.NewAgyWorker(deps)
@@ -194,7 +194,7 @@ func (e *env) resetPrompts() {
 
 func (e *env) stagedRun(state bool) string {
 	t := e.t
-	run := runstore.New(e.agentDir).RunDir(runID)
+	run := workflow.New(e.agentDir).RunDir(runID)
 	must(t, os.MkdirAll(filepath.Join(run, "04_execute", "output"), 0o700))
 	must(t, os.WriteFile(filepath.Join(run, "cwd.txt"), []byte(e.repo), 0o600))
 	if state {

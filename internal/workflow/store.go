@@ -1,4 +1,4 @@
-package runstore
+package workflow
 
 import (
 	"crypto/rand"
@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
 const runIDChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -40,15 +39,15 @@ func (s Store) RunDir(id string) string {
 }
 
 func (s Store) ContractPath(stage int) string {
-	return filepath.Join(s.Workspace(), "stages", workflow.Stages[stage].Folder, "CONTEXT.md")
+	return filepath.Join(s.Workspace(), "stages", Stages[stage].Folder, "CONTEXT.md")
 }
 
 func (s Store) StageOutput(id string, stage int) string {
-	return filepath.Join(s.RunDir(id), workflow.Stages[stage].Folder, "output")
+	return filepath.Join(s.RunDir(id), Stages[stage].Folder, "output")
 }
 
 func (s Store) ArtifactPath(id string, stage int) string {
-	return filepath.Join(s.StageOutput(id, stage), workflow.Stages[stage].Artifact)
+	return filepath.Join(s.StageOutput(id, stage), Stages[stage].Artifact)
 }
 
 type PriorRef struct {
@@ -94,7 +93,7 @@ func (s Store) CreateRun(opts CreateRunOpts) (string, string, error) {
 			}
 		}
 		if opts.Stage > 0 {
-			if !workflow.ValidStage(opts.Stage) {
+			if !ValidStage(opts.Stage) {
 				return "", "", fmt.Errorf("invalid stage %d", opts.Stage)
 			}
 			seed := opts.Context
@@ -138,15 +137,15 @@ func createRunDir(runs string) (string, string, error) {
 }
 
 type State struct {
-	SessionID  string           `json:"sessionId"`
-	Stage      int              `json:"stage"`
-	Completed  bool             `json:"completed,omitempty"`
-	Paused     bool             `json:"paused,omitempty"`
-	Recoveries int              `json:"recoveries,omitempty"`
-	Escalated  bool             `json:"escalated,omitempty"`
-	Outcome    workflow.Outcome `json:"outcome,omitempty"`
-	Jump       *int             `json:"jump,omitempty"`
-	Cancelled  bool             `json:"cancelled,omitempty"`
+	SessionID  string  `json:"sessionId"`
+	Stage      int     `json:"stage"`
+	Completed  bool    `json:"completed,omitempty"`
+	Paused     bool    `json:"paused,omitempty"`
+	Recoveries int     `json:"recoveries,omitempty"`
+	Escalated  bool    `json:"escalated,omitempty"`
+	Outcome    Outcome `json:"outcome,omitempty"`
+	Jump       *int    `json:"jump,omitempty"`
+	Cancelled  bool    `json:"cancelled,omitempty"`
 }
 
 func (s Store) ReadState(id string) (State, error) {
@@ -292,7 +291,7 @@ func (s Store) stageNotes(id string) ([]string, error) {
 func (s Store) SaveHandoff(id string, stage int, markdown string) (string, error) {
 	trimmed := strings.TrimSpace(markdown)
 	content := trimmed + "\n"
-	if trimmed == "" || len(content) > workflow.HandoffBytes {
+	if trimmed == "" || len(content) > HandoffBytes {
 		return "", errors.New(ErrSaveHandoffInvalid)
 	}
 	outDir := s.StageOutput(id, stage)
@@ -312,7 +311,7 @@ func (s Store) ReadHandoff(id string, stage int) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > workflow.HandoffBytes {
+	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > HandoffBytes {
 		return "", "", errors.New(ErrReadHandoffInvalid)
 	}
 	data, err := os.ReadFile(target)
@@ -320,7 +319,7 @@ func (s Store) ReadHandoff(id string, stage int) (string, string, error) {
 		return "", "", err
 	}
 	text := string(data)
-	if strings.TrimSpace(text) == "" || len(data) > workflow.HandoffBytes {
+	if strings.TrimSpace(text) == "" || len(data) > HandoffBytes {
 		return "", "", errors.New(ErrReadHandoffInvalid)
 	}
 	return target, text, nil

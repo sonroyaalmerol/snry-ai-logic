@@ -1,4 +1,4 @@
-package runstore
+package workflow
 
 import (
 	"encoding/json"
@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
 var (
@@ -27,7 +26,7 @@ func (s Store) StageReadProblem(cwd string, marker ports.Marker, input string) s
 	if err != nil {
 		return ErrReadNotExist
 	}
-	if workflow.ValidStage(marker.Stage) && resolved == canonicalPath(s.ContractPath(marker.Stage)) {
+	if ValidStage(marker.Stage) && resolved == canonicalPath(s.ContractPath(marker.Stage)) {
 		return ""
 	}
 	if s.isRunFile(marker.ID, resolved) {
@@ -36,7 +35,7 @@ func (s Store) StageReadProblem(cwd string, marker ports.Marker, input string) s
 	if marker.Stage > 0 && s.insideProject(marker.ID, resolved) {
 		return ""
 	}
-	if marker.Stage == workflow.StageResearch {
+	if marker.Stage == StageResearch {
 		return ErrReadResearchBlocked
 	}
 	return ErrReadStageBlocked
@@ -104,7 +103,7 @@ func trimDirPrefix(path, dir string) (string, bool) {
 }
 
 func StageMarker(sess EntryReader) (ports.Marker, bool) {
-	entries := sess.CustomEntries(workflow.MarkerType)
+	entries := sess.CustomEntries(MarkerType)
 	type rawMarker struct {
 		ID      *string        `json:"id"`
 		Stage   *int           `json:"stage"`
@@ -115,7 +114,7 @@ func StageMarker(sess EntryReader) (ports.Marker, bool) {
 		if err := json.Unmarshal(entries[i], &m); err != nil {
 			continue
 		}
-		if m.ID != nil && workflow.ValidRunID(*m.ID) && m.Stage != nil && workflow.ValidStage(*m.Stage) {
+		if m.ID != nil && ValidRunID(*m.ID) && m.Stage != nil && ValidStage(*m.Stage) {
 			return ports.Marker{
 				ID:      *m.ID,
 				Stage:   *m.Stage,
@@ -135,7 +134,7 @@ func (s Store) HasWorkerReceipt(sess EntryReader, id, stage string) bool {
 }
 
 func (s Store) ResearchInputs(sess EntryReader, id string) []string {
-	output := s.StageOutput(id, workflow.StageResearch)
+	output := s.StageOutput(id, StageResearch)
 	seen := make(map[string]bool)
 	out := []string{}
 	for _, p := range workerArtifacts(sess, id, "discover") {
@@ -157,7 +156,7 @@ func workerArtifacts(sess EntryReader, id, stage string) []string {
 		Model    *string `json:"model"`
 	}
 	var out []string
-	for _, raw := range sess.CustomEntries(workflow.WorkerReceiptType) {
+	for _, raw := range sess.CustomEntries(WorkerReceiptType) {
 		var r receiptData
 		if err := json.Unmarshal(raw, &r); err != nil {
 			continue

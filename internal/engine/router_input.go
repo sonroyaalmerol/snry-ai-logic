@@ -7,7 +7,6 @@ import (
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
@@ -21,7 +20,7 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 		return InputResult{}, false
 	}
 	marker, live := e.liveMarker()
-	if _, ok := runstore.StageMarker(sess); ok && !live {
+	if _, ok := workflow.StageMarker(sess); ok && !live {
 		return InputResult{}, false
 	}
 	models := e.host.Models()
