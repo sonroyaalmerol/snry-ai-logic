@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/atomicfile"
 )
 
 const manifestName = "manifest.json"
@@ -59,5 +61,5 @@ func SaveManifest(prefix string, m Manifest) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(ManifestPath(prefix), append(data, '\n'), fileMode)
+	return atomicfile.Write(ManifestPath(prefix), append(data, '\n'), fileMode)
 }

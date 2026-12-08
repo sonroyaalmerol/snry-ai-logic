@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/atomicfile"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 )
 
@@ -165,7 +166,7 @@ func (s Store) SaveState(id string, next State) error {
 	if err != nil {
 		return err
 	}
-	return writeAtomic(filepath.Join(s.RunDir(id), "state.json"), data, 0o600)
+	return atomicfile.Write(filepath.Join(s.RunDir(id), "state.json"), data, 0o600)
 }
 
 func (s Store) UpdateState(id string, patch func(*State)) (State, error) {
@@ -217,7 +218,7 @@ func (s Store) WriteNote(id, name, content string) (string, error) {
 		return "", err
 	}
 	target := filepath.Join(root, name)
-	if err := writeAtomic(target, []byte(content), 0o600); err != nil {
+	if err := atomicfile.Write(target, []byte(content), 0o600); err != nil {
 		return "", err
 	}
 	return target, nil
@@ -299,7 +300,7 @@ func (s Store) SaveHandoff(id string, stage int, markdown string) (string, error
 		return "", err
 	}
 	target := s.ArtifactPath(id, stage)
-	if err := writeAtomic(target, []byte(content), 0o600); err != nil {
+	if err := atomicfile.Write(target, []byte(content), 0o600); err != nil {
 		return "", err
 	}
 	return target, nil
@@ -330,36 +331,4 @@ func writeFileMode(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	return os.Chmod(path, perm)
-}
-
-func writeAtomic(target string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(target)
-	base := filepath.Base(target)
-	f, err := os.CreateTemp(dir, base+".*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Chmod(perm); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, target); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
 }

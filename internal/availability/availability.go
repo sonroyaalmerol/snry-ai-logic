@@ -2,7 +2,6 @@ package availability
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/atomicfile"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 )
 
@@ -100,15 +100,7 @@ func SaveReplacement(agentDir string, role Role, value Replacement) error {
 	if err != nil {
 		return err
 	}
-	target := ReplacementPath(agentDir, role)
-	tmp := fmt.Sprintf("%s.%s.tmp", target, randomID())
-	defer func() {
-		_ = os.Remove(tmp)
-	}()
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, target)
+	return atomicfile.Write(ReplacementPath(agentDir, role), data, 0o600)
 }
 
 func ClearReplacement(agentDir string, role Role) error {
@@ -117,14 +109,6 @@ func ClearReplacement(agentDir string, role Role) error {
 		return nil
 	}
 	return err
-}
-
-func randomID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
 var (

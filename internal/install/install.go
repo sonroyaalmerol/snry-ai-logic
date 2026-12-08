@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/atomicfile"
 )
 
 var ErrConflict = errors.New("install conflict")
@@ -319,7 +321,7 @@ func applyFile(op Op, env Env, dry bool) (Line, bool, []string, error) {
 		if err != nil {
 			return Line{}, false, nil, err
 		}
-		if err := writeAtomic(op.Path, data, src.mode); err != nil {
+		if err := atomicfile.Write(op.Path, data, src.mode); err != nil {
 			return Line{}, false, nil, err
 		}
 	}
@@ -668,28 +670,4 @@ func missingDirs(dir string) ([]string, error) {
 			return missing, nil
 		}
 	}
-}
-
-func writeAtomic(path string, data []byte, mode fs.FileMode) (err error) {
-	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	defer func() {
-		if err != nil {
-			_ = os.Remove(tmp)
-		}
-	}()
-	if _, err = f.Write(data); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	if err = os.Chmod(tmp, mode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }

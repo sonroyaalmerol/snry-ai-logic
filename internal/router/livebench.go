@@ -1,7 +1,6 @@
 package router
 
 import (
-	"crypto/rand"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -15,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/atomicfile"
 )
 
 var (
@@ -123,22 +124,7 @@ func WriteSnapshot(path string, snap Snapshot) error {
 	if err != nil {
 		return err
 	}
-	tmp := fmt.Sprintf("%s.%s.tmp", path, randomID())
-	defer func() {
-		_ = os.Remove(tmp)
-	}()
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
-func randomID() string {
-	var b [16]byte
-	_, _ = rand.Read(b[:])
-	b[6] = (b[6] & 0x0f) | 0x40
-	b[8] = (b[8] & 0x3f) | 0x80
-	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+	return atomicfile.Write(path, data, 0o600)
 }
 
 var (
