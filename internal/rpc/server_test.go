@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -121,41 +120,9 @@ func (h *harness) route(call workertest.Call) (worker.Result, error) {
 
 func (h *harness) init() int {
 	h.t.Helper()
-	call[rpc.InitResult](h.t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: h.agentDir})
-	call[json.RawMessage](h.t, h.peer, h.ctx, rpc.MethodEventSessionStart, rpc.ScopedParams{Ctx: "session"})
+	rpctest.Call[rpc.InitResult](h.t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: h.agentDir})
+	rpctest.Call[json.RawMessage](h.t, h.peer, h.ctx, rpc.MethodEventSessionStart, rpc.ScopedParams{Ctx: "session"})
 	return len(h.adapter.Received())
-}
-
-func call[R any](t *testing.T, conn *rpc.Conn, ctx context.Context, method string, params any) R {
-	t.Helper()
-	raw, err := conn.Call(ctx, method, params)
-	if err != nil {
-		t.Fatalf("%s: %v", method, err)
-	}
-	var res R
-	if err := json.Unmarshal(raw, &res); err != nil {
-		t.Fatalf("%s: result %s: %v", method, raw, err)
-	}
-	return res
-}
-
-func callRaw(t *testing.T, conn *rpc.Conn, ctx context.Context, method string, params any) string {
-	t.Helper()
-	raw, err := conn.Call(ctx, method, params)
-	if err != nil {
-		t.Fatalf("%s: %v", method, err)
-	}
-	return string(raw)
-}
-
-func failCall(t *testing.T, conn *rpc.Conn, ctx context.Context, method string, params any) *rpc.Error {
-	t.Helper()
-	_, err := conn.Call(ctx, method, params)
-	var rpcErr *rpc.Error
-	if !errors.As(err, &rpcErr) {
-		t.Fatalf("%s: error = %v, want *rpc.Error", method, err)
-	}
-	return rpcErr
 }
 
 func (h *harness) received(method string) []rpctest.Received {
@@ -225,36 +192,36 @@ func git(t *testing.T, dir string, args ...string) {
 
 func TestServerInitAndDescribe(t *testing.T) {
 	h := newHarness(t, rpc.WithVersion("9.9.9"))
-	err := failCall(t, h.peer, h.ctx, rpc.MethodDescribe, nil)
+	err := rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodDescribe, nil)
 	if err.Code != rpc.CodeInvalidRequest || err.Message != "describe before init" {
 		t.Fatalf("describe before init = %+v", err)
 	}
-	err = failCall(t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{})
+	err = rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{})
 	if err.Code != rpc.CodeInvalidParams || err.Message != "init requires agentDir" {
 		t.Fatalf("init without agentDir = %+v", err)
 	}
-	err = failCall(t, h.peer, h.ctx, rpc.MethodEventInput, rpc.EventInputParams{Ctx: "x"})
+	err = rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodEventInput, rpc.EventInputParams{Ctx: "x"})
 	if err.Code != rpc.CodeInvalidRequest || err.Message != "event.input before init" {
 		t.Fatalf("event before init = %+v", err)
 	}
-	err = failCall(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{Tool: "mwp_start"})
+	err = rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{Tool: "mwp_start"})
 	if err.Code != rpc.CodeInvalidRequest || err.Message != "tool.execute before init" {
 		t.Fatalf("tool before init = %+v", err)
 	}
-	err = failCall(t, h.peer, h.ctx, "bogus", nil)
+	err = rpctest.FailCall(t, h.peer, h.ctx, "bogus", nil)
 	if err.Code != rpc.CodeMethodNotFound || err.Message != "unknown method bogus" {
 		t.Fatalf("unknown method = %+v", err)
 	}
-	err = failCall(t, h.peer, h.ctx, rpc.MethodUINotify, rpc.UINotifyParams{Level: "info", Message: "x"})
+	err = rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodUINotify, rpc.UINotifyParams{Level: "info", Message: "x"})
 	if err.Code != rpc.CodeMethodNotFound {
 		t.Fatalf("host methods are outbound only: %+v", err)
 	}
-	err = failCall(t, h.peer, h.ctx, rpc.MethodInit, json.RawMessage(`{"agentDir":5}`))
+	err = rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodInit, json.RawMessage(`{"agentDir":5}`))
 	if err.Code != rpc.CodeInvalidParams || !strings.HasPrefix(err.Message, "invalid params: ") {
 		t.Fatalf("bad init params = %+v", err)
 	}
 
-	init := call[rpc.InitResult](t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{
+	init := rpctest.Call[rpc.InitResult](t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{
 		AgentDir:        h.agentDir,
 		PiBinary:        "pi-custom",
 		ScoutExtension:  "/scout.ts",
@@ -263,12 +230,12 @@ func TestServerInitAndDescribe(t *testing.T) {
 	if init.Protocol != rpc.Protocol || init.Version != "9.9.9" {
 		t.Fatalf("init = %+v", init)
 	}
-	err = failCall(t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: h.agentDir})
+	err = rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: h.agentDir})
 	if err.Code != rpc.CodeInvalidRequest || err.Message != "already initialized" {
 		t.Fatalf("second init = %+v", err)
 	}
 
-	desc := call[engine.Description](t, h.peer, h.ctx, rpc.MethodDescribe, nil)
+	desc := rpctest.Call[engine.Description](t, h.peer, h.ctx, rpc.MethodDescribe, nil)
 	var tools []string
 	for _, tool := range desc.Tools {
 		tools = append(tools, tool.Name)
@@ -297,7 +264,7 @@ func TestServerInitAndDescribe(t *testing.T) {
 func TestServerSessionStartAndInputRoundTrip(t *testing.T) {
 	h := newHarness(t)
 	base := h.init()
-	if got := callRaw(t, h.peer, h.ctx, rpc.MethodEventSessionStart, rpc.ScopedParams{Ctx: "evt-1"}); got != "null" {
+	if got := rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodEventSessionStart, rpc.ScopedParams{Ctx: "evt-1"}); got != "null" {
 		t.Fatalf("session_start = %s", got)
 	}
 	if got := string(h.last("session.customEntries").Params); got != `{"ctx":"evt-1","type":"mwp-stage"}` {
@@ -312,7 +279,7 @@ func TestServerSessionStartAndInputRoundTrip(t *testing.T) {
 		}
 	}
 
-	raw := callRaw(t, h.peer, h.ctx, rpc.MethodEventInput, rpc.EventInputParams{Ctx: "evt-2", Text: startPrompt, Source: "interactive"})
+	raw := rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodEventInput, rpc.EventInputParams{Ctx: "evt-2", Text: startPrompt, Source: "interactive"})
 	if raw != `{"action":"handled","sendAfter":{"text":"/mwp","opts":{"expandPromptTemplates":true}}}` {
 		t.Fatalf("input = %s", raw)
 	}
@@ -326,11 +293,11 @@ func TestServerSessionStartAndInputRoundTrip(t *testing.T) {
 	if !slices.Equal(h.runner.Names(), []string{"git"}) || !slices.Equal(h.runner.Calls()[0].Args, []string{"rev-parse", "--verify", "HEAD"}) || h.runner.Calls()[0].Opts.Cwd != h.project {
 		t.Fatalf("git probe = %+v", h.runner.Calls())
 	}
-	raw = callRaw(t, h.peer, h.ctx, rpc.MethodEventInput, rpc.EventInputParams{Ctx: "evt-3", Text: "hello", Source: "interactive"})
+	raw = rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodEventInput, rpc.EventInputParams{Ctx: "evt-3", Text: "hello", Source: "interactive"})
 	if raw != "{}" {
 		t.Fatalf("plain input = %s", raw)
 	}
-	raw = callRaw(t, h.peer, h.ctx, rpc.MethodEventToolCall, rpc.EventToolCallParams{Ctx: "evt-4", ToolName: "bash", Input: map[string]any{"command": "ls"}})
+	raw = rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodEventToolCall, rpc.EventToolCallParams{Ctx: "evt-4", ToolName: "bash", Input: map[string]any{"command": "ls"}})
 	if raw != "{}" {
 		t.Fatalf("tool_call without a stage = %s", raw)
 	}
@@ -339,8 +306,8 @@ func TestServerSessionStartAndInputRoundTrip(t *testing.T) {
 func TestServerCommandStartsNewSessionThroughSetupRun(t *testing.T) {
 	h := newHarness(t)
 	h.init()
-	call[json.RawMessage](t, h.peer, h.ctx, rpc.MethodEventInput, rpc.EventInputParams{Ctx: "evt", Text: startPrompt, Source: "interactive"})
-	if got := callRaw(t, h.peer, h.ctx, rpc.MethodCommandRun, rpc.CommandRunParams{Ctx: "cmd-1", Name: "mwp", Args: ""}); got != "null" {
+	rpctest.Call[json.RawMessage](t, h.peer, h.ctx, rpc.MethodEventInput, rpc.EventInputParams{Ctx: "evt", Text: startPrompt, Source: "interactive"})
+	if got := rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodCommandRun, rpc.CommandRunParams{Ctx: "cmd-1", Name: "mwp", Args: ""}); got != "null" {
 		t.Fatalf("command.run = %s", got)
 	}
 	if got := string(h.last("session.waitForIdle").Params); got != `{"ctx":"cmd-1"}` {
@@ -387,7 +354,7 @@ func TestServerCommandStartsNewSessionThroughSetupRun(t *testing.T) {
 	if last := h.fake.Messages[len(h.fake.Messages)-1]; last.Text != "/mwp-begin --inherit" || !last.Opts.ExpandTemplates {
 		t.Fatalf("new session message = %+v", last)
 	}
-	err2 := failCall(t, h.peer, h.ctx, rpc.MethodSetupRun, rpc.SetupRunParams{SetupID: p.SetupID, SessionID: "again"})
+	err2 := rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodSetupRun, rpc.SetupRunParams{SetupID: p.SetupID, SessionID: "again"})
 	if err2.Code != rpc.CodeInvalidParams || err2.Message != "unknown setupId "+p.SetupID {
 		t.Fatalf("setup ids are single use: %+v", err2)
 	}
@@ -399,8 +366,8 @@ func TestServerNewSessionOutcomes(t *testing.T) {
 	h.fake.NewSessionFn = func(context.Context, ports.NewSessionSpec) (bool, error) {
 		return true, nil
 	}
-	call[json.RawMessage](t, h.peer, h.ctx, rpc.MethodEventInput, rpc.EventInputParams{Ctx: "evt", Text: startPrompt, Source: "interactive"})
-	if got := callRaw(t, h.peer, h.ctx, rpc.MethodCommandRun, rpc.CommandRunParams{Ctx: "cmd", Name: "mwp"}); got != "null" {
+	rpctest.Call[json.RawMessage](t, h.peer, h.ctx, rpc.MethodEventInput, rpc.EventInputParams{Ctx: "evt", Text: startPrompt, Source: "interactive"})
+	if got := rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodCommandRun, rpc.CommandRunParams{Ctx: "cmd", Name: "mwp"}); got != "null" {
 		t.Fatalf("cancelled new session must not fail the command: %s", got)
 	}
 	notify := h.last("ui.notify")
@@ -413,8 +380,8 @@ func TestServerNewSessionOutcomes(t *testing.T) {
 	h.fake.NewSessionFn = func(context.Context, ports.NewSessionSpec) (bool, error) {
 		return false, fmt.Errorf("new session rejected <verbatim>")
 	}
-	call[json.RawMessage](t, h.peer, h.ctx, rpc.MethodEventInput, rpc.EventInputParams{Ctx: "evt", Text: startPrompt, Source: "interactive"})
-	err := failCall(t, h.peer, h.ctx, rpc.MethodCommandRun, rpc.CommandRunParams{Ctx: "cmd", Name: "mwp"})
+	rpctest.Call[json.RawMessage](t, h.peer, h.ctx, rpc.MethodEventInput, rpc.EventInputParams{Ctx: "evt", Text: startPrompt, Source: "interactive"})
+	err := rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodCommandRun, rpc.CommandRunParams{Ctx: "cmd", Name: "mwp"})
 	if err.Code != rpc.CodeServerError || err.Message != "new session rejected <verbatim>" {
 		t.Fatalf("new session error = %+v", err)
 	}
@@ -423,7 +390,7 @@ func TestServerNewSessionOutcomes(t *testing.T) {
 func TestServerToolExecute(t *testing.T) {
 	h := newHarness(t)
 	base := h.init()
-	raw := callRaw(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{
+	raw := rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{
 		Ctx:    "tool-1",
 		Tool:   "mwp_start",
 		CallID: "call-1",
@@ -437,27 +404,27 @@ func TestServerToolExecute(t *testing.T) {
 			t.Fatalf("%s carried ctx %q, want the tool request token", r.Method, r.Token)
 		}
 	}
-	err := failCall(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{Ctx: "tool-2", Tool: "mwp_control", CallID: "call-2", Params: json.RawMessage(`{"action":"pause"}`)})
+	err := rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{Ctx: "tool-2", Tool: "mwp_control", CallID: "call-2", Params: json.RawMessage(`{"action":"pause"}`)})
 	if err.Code != rpc.CodeServerError || err.Message != "No active workflow stage here. For new work use mwp_start." {
 		t.Fatalf("mwp_control error = %+v", err)
 	}
-	err = failCall(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{Ctx: "tool-3", Tool: "mwp_start", CallID: "call-3", Params: json.RawMessage(`{"task":"Another task that is long enough to start a workflow"}`)})
+	err = rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{Ctx: "tool-3", Tool: "mwp_start", CallID: "call-3", Params: json.RawMessage(`{"task":"Another task that is long enough to start a workflow"}`)})
 	if err.Code != rpc.CodeServerError || err.Message != "A workflow is already queued." {
 		t.Fatalf("queued error = %+v", err)
 	}
-	err = failCall(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{Ctx: "tool-4", Tool: "nope", CallID: "call-4", Params: json.RawMessage(`{}`)})
+	err = rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{Ctx: "tool-4", Tool: "nope", CallID: "call-4", Params: json.RawMessage(`{}`)})
 	if err.Code != rpc.CodeServerError || err.Message != `unknown tool "nope"` {
 		t.Fatalf("unknown tool = %+v", err)
 	}
-	err = failCall(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{Ctx: "tool-5", Tool: "mwp_handoff", CallID: "call-5", Params: json.RawMessage(`{"outcome":`)})
+	err = rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{Ctx: "tool-5", Tool: "mwp_handoff", CallID: "call-5", Params: json.RawMessage(`{"outcome":`)})
 	if err.Code != rpc.CodeInvalidParams || !strings.HasPrefix(err.Message, "invalid params: ") {
 		t.Fatalf("broken params = %+v", err)
 	}
-	err = failCall(t, h.peer, h.ctx, rpc.MethodCommandRun, rpc.CommandRunParams{Ctx: "cmd", Name: "nope"})
+	err = rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodCommandRun, rpc.CommandRunParams{Ctx: "cmd", Name: "nope"})
 	if err.Code != rpc.CodeServerError || err.Message != `unknown command "nope"` {
 		t.Fatalf("unknown command = %+v", err)
 	}
-	if got := callRaw(t, h.peer, h.ctx, rpc.MethodCommandRun, rpc.CommandRunParams{Ctx: "cmd", Name: "mwp-next", Args: ""}); got != "null" {
+	if got := rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodCommandRun, rpc.CommandRunParams{Ctx: "cmd", Name: "mwp-next", Args: ""}); got != "null" {
 		t.Fatalf("a command that only notifies must succeed: %s", got)
 	}
 	if got := string(h.last("ui.notify").Params); got != `{"ctx":"cmd","level":"warning","message":"No MWP stage in this session."}` {
@@ -468,7 +435,7 @@ func TestServerToolExecute(t *testing.T) {
 func TestServerScoutStreamsToolUpdates(t *testing.T) {
 	h := newHarness(t)
 	h.init()
-	res := call[engine.ToolResult](t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{
+	res := rpctest.Call[engine.ToolResult](t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{
 		Ctx:    "tool-scout",
 		Tool:   "agy_worker",
 		CallID: "call-scout",
@@ -516,7 +483,7 @@ func TestServerBeforeCompact(t *testing.T) {
 		}
 		return ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "SUMMARY"}}, Usage: json.RawMessage(`{"totalTokens":5}`)}, nil
 	}
-	raw := callRaw(t, h.peer, h.ctx, rpc.MethodEventBeforeCompact, rpc.EventBeforeCompactParams{
+	raw := rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodEventBeforeCompact, rpc.EventBeforeCompactParams{
 		Ctx:             "compact-1",
 		CompactionEvent: engine.CompactionEvent{Reason: "manual", CustomInstructions: "focus", PreviousSummary: "earlier", Transcript: "transcript", ModifiedPaths: []string{"b.go", "a.go"}},
 	})
@@ -539,7 +506,7 @@ func TestServerBeforeCompact(t *testing.T) {
 	}
 
 	h.fake.AppendEntry(workflow.MarkerType, map[string]any{"id": "run-abc123", "stage": 1})
-	raw = callRaw(t, h.peer, h.ctx, rpc.MethodEventBeforeCompact, rpc.EventBeforeCompactParams{
+	raw = rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodEventBeforeCompact, rpc.EventBeforeCompactParams{
 		Ctx:             "compact-2",
 		CompactionEvent: engine.CompactionEvent{Reason: "threshold", Transcript: "transcript"},
 	})
@@ -557,14 +524,14 @@ func TestServerAgentEndAndSettledPickReplacement(t *testing.T) {
 		return options[0], true
 	}
 	base := h.init()
-	if got := callRaw(t, h.peer, h.ctx, rpc.MethodEventAgentEnd, rpc.EventAgentEndParams{Ctx: "end", LastAssistant: engine.AssistantMessage{StopReason: "error", ErrorMessage: "429 quota"}}); got != "null" {
+	if got := rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodEventAgentEnd, rpc.EventAgentEndParams{Ctx: "end", LastAssistant: engine.AssistantMessage{StopReason: "error", ErrorMessage: "429 quota"}}); got != "null" {
 		t.Fatalf("agent_end = %s", got)
 	}
 	if got := h.methods(); len(got) != base+1 || got[base] != "models.current" || h.adapter.Received()[base].Token != "end" {
 		t.Fatalf("agent_end only reads the current model: %v", got)
 	}
 	before := time.Now().UnixMilli()
-	if got := callRaw(t, h.peer, h.ctx, rpc.MethodEventAgentSettled, rpc.EventAgentSettledParams{Ctx: "settled-1"}); got != "null" {
+	if got := rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodEventAgentSettled, rpc.EventAgentSettledParams{Ctx: "settled-1"}); got != "null" {
 		t.Fatalf("agent_settled = %s", got)
 	}
 	selectCall := h.last("ui.select")

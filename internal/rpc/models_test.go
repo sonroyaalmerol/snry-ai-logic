@@ -11,6 +11,7 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/rpc"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/rpc/rpctest"
 )
 
 func agyModelParam(t *testing.T, desc engine.Description) ([]string, string) {
@@ -46,8 +47,8 @@ func TestServerInitOmitsUnsetModels(t *testing.T) {
 		t.Fatalf("InitParams without models = %s", raw)
 	}
 	h := newHarness(t)
-	call[rpc.InitResult](t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: h.agentDir, Models: json.RawMessage(`null`)})
-	enum, description := agyModelParam(t, call[engine.Description](t, h.peer, h.ctx, rpc.MethodDescribe, nil))
+	rpctest.Call[rpc.InitResult](t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: h.agentDir, Models: json.RawMessage(`null`)})
+	enum, description := agyModelParam(t, rpctest.Call[engine.Description](t, h.peer, h.ctx, rpc.MethodDescribe, nil))
 	if !slices.Equal(enum, modelconfig.Default().ModelAliases()) || description != "Discovery: omit for quota selection or request glm (Z.ai), mimo (Ollama), or go (OpenCode Go). Review: hydrogen (default) or carbon; choosing either for standalone work requests an Antigravity audit." {
 		t.Fatalf("null models = %q %q, want the defaults", enum, description)
 	}
@@ -79,18 +80,18 @@ func TestServerInitRejectsInvalidModels(t *testing.T) {
 		if c.models != "" {
 			models = json.RawMessage(c.models)
 		}
-		err := failCall(t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: h.agentDir, Models: models})
+		err := rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: h.agentDir, Models: models})
 		if err.Code != rpc.CodeInvalidParams || err.Message != c.want {
 			t.Errorf("%s: init = %+v, want (-32602, %q)", c.name, err, c.want)
 		}
 	}
-	if err := failCall(t, h.peer, h.ctx, rpc.MethodDescribe, nil); err.Code != rpc.CodeInvalidRequest || err.Message != "describe before init" {
+	if err := rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodDescribe, nil); err.Code != rpc.CodeInvalidRequest || err.Message != "describe before init" {
 		t.Fatalf("a rejected init must not initialize: %+v", err)
 	}
 	if len(h.methods()) != 0 {
 		t.Fatalf("a rejected init must not touch the host: %v", h.methods())
 	}
-	init := call[rpc.InitResult](t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: t.TempDir()})
+	init := rpctest.Call[rpc.InitResult](t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: t.TempDir()})
 	if init.Protocol != rpc.Protocol {
 		t.Fatalf("init after rejections = %+v", init)
 	}
@@ -99,8 +100,8 @@ func TestServerInitRejectsInvalidModels(t *testing.T) {
 func TestServerInitModelsFileAppearsInDescribe(t *testing.T) {
 	h := newHarness(t)
 	writeModels(t, h.agentDir, `{"antigravity":{"provider":"antigravity","tiers":[{"alias":"neon","model":"gemini-x"}]},"reviewer":{"model":"prov/custom-reviewer","providerLabel":"Prov","label":"Custom-Reviewer"}}`)
-	call[rpc.InitResult](t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: h.agentDir})
-	desc := call[engine.Description](t, h.peer, h.ctx, rpc.MethodDescribe, nil)
+	rpctest.Call[rpc.InitResult](t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: h.agentDir})
+	desc := rpctest.Call[engine.Description](t, h.peer, h.ctx, rpc.MethodDescribe, nil)
 	enum, description := agyModelParam(t, desc)
 	if !slices.Equal(enum, []string{"neon", "glm", "mimo", "go"}) {
 		t.Fatalf("enum = %q", enum)
@@ -113,7 +114,7 @@ func TestServerInitModelsFileAppearsInDescribe(t *testing.T) {
 			t.Fatalf("agy_worker description = %q", tool.Description)
 		}
 	}
-	err := failCall(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{Ctx: "tool-tier", Tool: "agy_worker", CallID: "call-tier", Params: json.RawMessage(`{"prompt":"Audit","model":"hydrogen"}`)})
+	err := rpctest.FailCall(t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{Ctx: "tool-tier", Tool: "agy_worker", CallID: "call-tier", Params: json.RawMessage(`{"prompt":"Audit","model":"hydrogen"}`)})
 	if err.Code != rpc.CodeServerError || err.Message != "Use glm, mimo, or go for exploration; use neon for review." {
 		t.Fatalf("the runtime must use the configured tiers: %+v", err)
 	}
@@ -123,8 +124,8 @@ func TestServerInitModelsOverrideBeatsFile(t *testing.T) {
 	h := newHarness(t)
 	writeModels(t, h.agentDir, `{"scouts":[{"alias":"file","model":"zai/file-flash"}],"antigravity":{"provider":"antigravity","tiers":[{"alias":"neon","model":"gemini-x"}]}}`)
 	override := json.RawMessage(`{"scouts":[{"alias":"zz","model":"zai/custom-flash","providerLabel":"Z.ai","label":"Custom"}]}`)
-	call[rpc.InitResult](t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: h.agentDir, Models: override})
-	desc := call[engine.Description](t, h.peer, h.ctx, rpc.MethodDescribe, nil)
+	rpctest.Call[rpc.InitResult](t, h.peer, h.ctx, rpc.MethodInit, rpc.InitParams{AgentDir: h.agentDir, Models: override})
+	desc := rpctest.Call[engine.Description](t, h.peer, h.ctx, rpc.MethodDescribe, nil)
 	enum, description := agyModelParam(t, desc)
 	if !slices.Equal(enum, []string{"neon", "zz"}) {
 		t.Fatalf("enum = %q, want the file tiers and the override scouts", enum)
@@ -132,7 +133,7 @@ func TestServerInitModelsOverrideBeatsFile(t *testing.T) {
 	if want := "Discovery: omit for quota selection or request zz (Z.ai). Review: neon (default); choosing it for standalone work requests an Antigravity audit."; description != want {
 		t.Fatalf("model description = %q\nwant %q", description, want)
 	}
-	res := call[engine.ToolResult](t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{
+	res := rpctest.Call[engine.ToolResult](t, h.peer, h.ctx, rpc.MethodToolExecute, rpc.ToolExecuteParams{
 		Ctx:    "tool-scout",
 		Tool:   "agy_worker",
 		CallID: "call-scout",

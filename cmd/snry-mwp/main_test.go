@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/rpc"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/rpc/rpctest"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 )
 
@@ -154,11 +155,11 @@ func TestServeInitAndDescribe(t *testing.T) {
 	p := startServe(t, build(t))
 	ctx, cancel := context.WithTimeout(context.Background(), rpcTimeout)
 	defer cancel()
-	init := call[rpc.InitResult](t, p.conn, ctx, rpc.MethodInit, rpc.InitParams{AgentDir: t.TempDir()})
+	init := rpctest.Call[rpc.InitResult](t, p.conn, ctx, rpc.MethodInit, rpc.InitParams{AgentDir: t.TempDir()})
 	if init.Protocol != rpc.Protocol || init.Version != version {
 		t.Fatalf("init = %+v", init)
 	}
-	desc := call[engine.Description](t, p.conn, ctx, rpc.MethodDescribe, nil)
+	desc := rpctest.Call[engine.Description](t, p.conn, ctx, rpc.MethodDescribe, nil)
 	if len(desc.Tools) != 5 || len(desc.Commands) != 8 {
 		t.Fatalf("describe listed %d tools and %d commands", len(desc.Tools), len(desc.Commands))
 	}
@@ -313,19 +314,6 @@ func (p *serveProc) stop() {
 		_ = p.wait()
 	}
 	_ = p.stdout.Close()
-}
-
-func call[R any](t *testing.T, conn *rpc.Conn, ctx context.Context, method string, params any) R {
-	t.Helper()
-	raw, err := conn.Call(ctx, method, params)
-	if err != nil {
-		t.Fatalf("%s: %v", method, err)
-	}
-	var res R
-	if err := json.Unmarshal(raw, &res); err != nil {
-		t.Fatalf("%s: %s: %v", method, raw, err)
-	}
-	return res
 }
 
 func initRepo(t *testing.T) string {
