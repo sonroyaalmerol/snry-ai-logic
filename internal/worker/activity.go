@@ -86,22 +86,23 @@ func (ws *Widgets) Render(ui ports.UI) {
 }
 
 type Feed struct {
-	emitMu   sync.Mutex
-	mu       sync.Mutex
-	ui       ports.UI
-	widgets  *Widgets
-	onUpdate Update
-	id       string
-	label    string
-	path     string
-	started  time.Time
-	recent   []string
-	count    int
-	flushed  time.Time
-	trailing *time.Timer
-	finished bool
-	stop     chan struct{}
-	done     chan struct{}
+	emitMu     sync.Mutex
+	mu         sync.Mutex
+	ui         ports.UI
+	widgets    *Widgets
+	onUpdate   Update
+	id         string
+	label      string
+	path       string
+	started    time.Time
+	recent     []string
+	count      int
+	flushed    time.Time
+	trailing   *time.Timer
+	finished   bool
+	finishOnce sync.Once
+	stop       chan struct{}
+	done       chan struct{}
 }
 
 func LogDirectory(agentDir string) string {
@@ -172,6 +173,10 @@ func (f *Feed) Add(line string) {
 }
 
 func (f *Feed) Finish(summary string) {
+	f.finishOnce.Do(func() { f.finish(summary) })
+}
+
+func (f *Feed) finish(summary string) {
 	f.mu.Lock()
 	if f.trailing != nil {
 		f.trailing.Stop()

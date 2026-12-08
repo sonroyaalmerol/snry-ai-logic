@@ -681,6 +681,22 @@ func (u *recordUI) Select(ctx context.Context, title string, options []string) (
 func (u *recordUI) Editor(ctx context.Context, title, content string) {}
 func (u *recordUI) HasUI() bool                                       { return true }
 
+func TestFeedFinishTwice(t *testing.T) {
+	ui := &recordUI{}
+	path := filepath.Join(t.TempDir(), "feed.log")
+	feed := worker.CreateFeed(ui, worker.NewWidgets(), "Implementer z", path, nil)
+	feed.Finish("done")
+	feed.Finish("again")
+	content, err := os.ReadFile(path)
+	must(t, err)
+	if n := strings.Count(string(content), worker.FeedFinishedPrefix); n != 1 {
+		t.Fatalf("log has %d finished lines: %q", n, content)
+	}
+	if n := len(ui.widgets); n != 3 {
+		t.Fatalf("widgets = %+v, want only the initial, final and cleared renders", ui.widgets)
+	}
+}
+
 func TestExecRunnerEnv(t *testing.T) {
 	runner := worker.ExecRunner{Env: []string{"SNRY_TEST_VALUE=from-env"}}
 	result, err := runner.Run(context.Background(), "sh", []string{"-c", "printf %s \"$SNRY_TEST_VALUE\""}, worker.RunOpts{}, nil)
