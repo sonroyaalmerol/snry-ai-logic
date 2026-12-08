@@ -13,7 +13,6 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
@@ -44,8 +43,8 @@ func (c Config) models() modelconfig.Config {
 type Deps struct {
 	Host      ports.Host
 	Runner    Runner
-	Doer      quota.Doer
-	Endpoints quota.Endpoints
+	Doer      availability.Doer
+	Endpoints availability.Endpoints
 	Store     runstore.Store
 	Config    Config
 	Widgets   *Widgets
@@ -103,7 +102,7 @@ func (w *AgyWorker) addAwaiting(role availability.Role) {
 	w.awaiting[role] = true
 }
 
-func (w *AgyWorker) geminiCheck(ctx context.Context) (quota.Availability, error) {
+func (w *AgyWorker) geminiCheck(ctx context.Context) (availability.Availability, error) {
 	return GeminiQuota(ctx, w.deps.Runner)
 }
 
@@ -115,18 +114,18 @@ func errText(text string) error {
 	return errors.New(text)
 }
 
-func GeminiQuota(ctx context.Context, runner Runner) (quota.Availability, error) {
+func GeminiQuota(ctx context.Context, runner Runner) (availability.Availability, error) {
 	if runner == nil {
-		return quota.GeminiQuota(ctx, nil)
+		return availability.GeminiQuota(ctx, nil)
 	}
-	command := quota.CommandFunc(func(ctx context.Context, name string, args []string) (quota.CommandOutput, error) {
-		result, err := runner.Run(ctx, name, args, RunOpts{Timeout: quota.GeminiQuotaTimeout, MaxBuffer: 32 * 1024}, nil)
+	command := availability.CommandFunc(func(ctx context.Context, name string, args []string) (availability.CommandOutput, error) {
+		result, err := runner.Run(ctx, name, args, RunOpts{Timeout: availability.GeminiQuotaTimeout, MaxBuffer: 32 * 1024}, nil)
 		if err != nil {
-			return quota.CommandOutput{}, err
+			return availability.CommandOutput{}, err
 		}
-		return quota.CommandOutput{Stdout: result.Stdout, Code: result.Code}, nil
+		return availability.CommandOutput{Stdout: result.Stdout, Code: result.Code}, nil
 	})
-	return quota.GeminiQuota(ctx, command)
+	return availability.GeminiQuota(ctx, command)
 }
 
 func (w *AgyWorker) exec(ctx context.Context, name string, args []string, opts RunOpts) (Result, error) {
@@ -181,14 +180,14 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		for _, candidate := range availability.ModelCandidates(host.Models(), w.deps.Doer, w.deps.Endpoints, []string{models.Reviewer.Model}) {
 			candidates = append(candidates, availability.Candidate{
 				Key: candidate.Key,
-				Availability: func(ctx context.Context) (quota.Availability, error) {
+				Availability: func(ctx context.Context) (availability.Availability, error) {
 					if stage == "" {
 						git, err := w.exec(ctx, "git", []string{"rev-parse", "--verify", "HEAD"}, RunOpts{Cwd: cwd, Timeout: committedProbeTime, MaxBuffer: 4096})
 						if err != nil {
-							return quota.Availability{}, err
+							return availability.Availability{}, err
 						}
 						if git.Code != 0 {
-							return quota.Availability{Status: quota.StatusUnavailable, Detail: DetailNoCommittedSrc}, nil
+							return availability.Availability{Status: availability.StatusUnavailable, Detail: DetailNoCommittedSrc}, nil
 						}
 					}
 					return candidate.Availability(ctx)

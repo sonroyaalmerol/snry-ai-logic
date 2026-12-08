@@ -19,7 +19,6 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
@@ -36,8 +35,8 @@ type env struct {
 	t         *testing.T
 	agentDir  string
 	fake      *portstest.Fake
-	doer      quota.Doer
-	endpoints quota.Endpoints
+	doer      availability.Doer
+	endpoints availability.Endpoints
 
 	models modelconfig.Compaction
 
@@ -113,7 +112,7 @@ func (e *env) startQuotaServer() {
 	}))
 	e.t.Cleanup(srv.Close)
 	e.doer = srv.Client()
-	e.endpoints = quota.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo"}
+	e.endpoints = availability.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo"}
 }
 
 func (e *env) run(ctx context.Context, ev compaction.Event) compaction.Result {

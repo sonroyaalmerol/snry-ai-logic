@@ -8,7 +8,6 @@ import (
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 )
 
@@ -117,7 +116,7 @@ func firstReady(ctx context.Context, candidates []availability.Candidate, notes 
 		if err != nil {
 			return "", notes, err
 		}
-		if avail.Status == quota.StatusReady {
+		if avail.Status == availability.StatusReady {
 			return cand.Key, notes, nil
 		}
 		notes = append(notes, fmt.Sprintf("%s: %s", cand.Key, avail.Detail))

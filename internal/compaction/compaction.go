@@ -10,7 +10,6 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
@@ -51,7 +50,7 @@ func inStageSession(host ports.Host) bool {
 	return len(host.Session().CustomEntries(workflow.MarkerType)) > 0
 }
 
-func BeforeCompact(ctx context.Context, host ports.Host, doer quota.Doer, endpoints quota.Endpoints, models modelconfig.Compaction, ev Event) Result {
+func BeforeCompact(ctx context.Context, host ports.Host, doer availability.Doer, endpoints availability.Endpoints, models modelconfig.Compaction, ev Event) Result {
 	if ev.Reason != ReasonManual && inStageSession(host) {
 		return Result{Cancel: true}
 	}
@@ -77,7 +76,7 @@ func cancelResult(ctx context.Context, host ports.Host, reason string) Result {
 	return Result{Cancel: true}
 }
 
-func summarize(ctx context.Context, host ports.Host, doer quota.Doer, endpoints quota.Endpoints, models modelconfig.Compaction, ev Event) (Result, error) {
+func summarize(ctx context.Context, host ports.Host, doer availability.Doer, endpoints availability.Endpoints, models modelconfig.Compaction, ev Event) (Result, error) {
 	current := host.Models().Current()
 	candidates := candidates(host.Models(), doer, endpoints, models, current)
 	selected, err := availability.ResolveModel(ctx, host, availability.RoleCompaction, models.Original, candidates, false)
@@ -123,7 +122,7 @@ func summarize(ctx context.Context, host ports.Host, doer quota.Doer, endpoints 
 	return Result{Summary: summary + modifiedPaths(ev.ModifiedPaths), ModelID: id, Provider: provider, Usage: response.Usage}, nil
 }
 
-func candidates(models ports.Models, doer quota.Doer, endpoints quota.Endpoints, cfg modelconfig.Compaction, current *ports.Current) []availability.Candidate {
+func candidates(models ports.Models, doer availability.Doer, endpoints availability.Endpoints, cfg modelconfig.Compaction, current *ports.Current) []availability.Candidate {
 	candidates := availability.ModelCandidates(models, doer, endpoints, []string{cfg.Original, cfg.Alternate})
 	if current == nil {
 		return candidates
@@ -132,8 +131,8 @@ func candidates(models ports.Models, doer quota.Doer, endpoints quota.Endpoints,
 	for i := range candidates {
 		_, id, _ := strings.Cut(candidates[i].Key, "/")
 		if strings.ToLower(id) == primary {
-			candidates[i].Availability = func(context.Context) (quota.Availability, error) {
-				return quota.Availability{Status: quota.StatusUnavailable, Detail: DetailPrimarySelected}, nil
+			candidates[i].Availability = func(context.Context) (availability.Availability, error) {
+				return availability.Availability{Status: availability.StatusUnavailable, Detail: DetailPrimarySelected}, nil
 			}
 		}
 	}

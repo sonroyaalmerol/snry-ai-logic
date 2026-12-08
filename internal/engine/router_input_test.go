@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
@@ -40,7 +40,7 @@ func (e *env) routed(primary *modelconfig.PrimaryRouter, reply func(context.Cont
 	}
 	cfg := modelconfig.Default()
 	cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash", Primary: primary}
-	e.engine = engine.New(e.fake, e.runner, quota.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
+	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
 	return d
 }
 
@@ -90,7 +90,7 @@ func TestRouter_PrimaryDisabledNeverCallsTheDecider(t *testing.T) {
 	} {
 		models := modelconfig.Default()
 		models.Router = cfg
-		e.engine = engine.New(e.fake, e.runner, quota.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: models})
+		e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: models})
 		e.passthrough(engine.InputEvent{Text: "Map how the quota prober tracks utilization across the shared providers", Source: "interactive"})
 	}
 	if plain.calls != 0 {
@@ -379,7 +379,7 @@ func TestRouter_ClassifyDeciderJumpsWithoutSetModel(t *testing.T) {
 	}
 	cfg := modelconfig.Default()
 	cfg.Router = &modelconfig.Router{Enabled: true, Decider: "cloudflare-workers-ai/@cf/cloudflare/clef-flash", DeciderMode: "classify", Primary: &modelconfig.PrimaryRouter{Enabled: true}}
-	e.engine = engine.New(e.fake, e.runner, quota.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
+	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
 	id := e.startResearch(startPrompt)
 	e.advanceTo(workflow.StagePlan)
 	if calls != 0 {

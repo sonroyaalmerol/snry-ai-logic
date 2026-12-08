@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
@@ -19,7 +19,7 @@ type Config struct {
 	PiBinary        string
 	ScoutExtension  string
 	OllamaExtension string
-	Endpoints       quota.Endpoints
+	Endpoints       availability.Endpoints
 	Models          modelconfig.Config
 }
 
@@ -86,7 +86,7 @@ type queuedTask struct {
 type Engine struct {
 	host     ports.Host
 	runner   worker.Runner
-	doer     quota.Doer
+	doer     availability.Doer
 	cfg      Config
 	agentDir string
 	store    runstore.Store
@@ -102,7 +102,7 @@ type Engine struct {
 	failure      *modelFailure
 }
 
-func New(host ports.Host, runner worker.Runner, doer quota.Doer, cfg Config) *Engine {
+func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Config) *Engine {
 	cfg.Models = cfg.Models.OrDefault()
 	agentDir := cfg.AgentDir
 	if agentDir == "" && host != nil {
@@ -112,7 +112,7 @@ func New(host ports.Host, runner worker.Runner, doer quota.Doer, cfg Config) *En
 		runner = worker.ExecRunner{}
 	}
 	if doer == nil {
-		doer = quota.DefaultDoer()
+		doer = availability.DefaultDoer()
 	}
 	deps := worker.Deps{
 		Host:      host,

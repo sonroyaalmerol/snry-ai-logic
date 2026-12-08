@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/routing"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
@@ -177,7 +177,7 @@ func (w *ImplementWorker) skipProvider(provider string) {
 	w.skipped[provider] = true
 }
 
-func (w *ImplementWorker) geminiCheck(ctx context.Context) (quota.Availability, error) {
+func (w *ImplementWorker) geminiCheck(ctx context.Context) (availability.Availability, error) {
 	return GeminiQuota(ctx, w.deps.Runner)
 }
 

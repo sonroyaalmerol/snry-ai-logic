@@ -8,7 +8,6 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 )
 
@@ -30,7 +29,7 @@ func ImplementerPrompt(task, plan, instructions string) string {
 	return strings.Join(parts, "\n\n")
 }
 
-type GeminiCheck func(ctx context.Context) (quota.Availability, error)
+type GeminiCheck func(ctx context.Context) (availability.Availability, error)
 
 type ImplementerChoice struct {
 	Model string
@@ -48,8 +47,8 @@ func PickImplementer(
 	ctx context.Context,
 	cfg modelconfig.Config,
 	models ports.Models,
-	doer quota.Doer,
-	endpoints quota.Endpoints,
+	doer availability.Doer,
+	endpoints availability.Endpoints,
 	skip map[string]bool,
 	gemini GeminiCheck,
 ) (ImplementerChoice, error) {
@@ -60,8 +59,8 @@ func PickImplementerWith(
 	ctx context.Context,
 	cfg modelconfig.Config,
 	models ports.Models,
-	doer quota.Doer,
-	endpoints quota.Endpoints,
+	doer availability.Doer,
+	endpoints availability.Endpoints,
 	skip map[string]bool,
 	gemini GeminiCheck,
 	opts PickOptions,
@@ -108,7 +107,7 @@ func PickImplementerWith(
 		if err != nil {
 			return ImplementerChoice{}, err
 		}
-		if avail.Status == quota.StatusReady {
+		if avail.Status == availability.StatusReady {
 			return ImplementerChoice{Model: candidate.Key, Notes: notes}, nil
 		}
 		notes = append(notes, fmt.Sprintf("%s: %s", candidate.Key, avail.Detail))
@@ -122,9 +121,9 @@ func antigravityCandidate(key string, gemini GeminiCheck) availability.Candidate
 	}
 	return availability.Candidate{
 		Key: key,
-		Availability: func(context.Context) (quota.Availability, error) {
-			return quota.Availability{
-				Status: quota.StatusUnavailable,
+		Availability: func(context.Context) (availability.Availability, error) {
+			return availability.Availability{
+				Status: availability.StatusUnavailable,
 				Detail: DetailGeminiCheckUnavailable,
 			}, nil
 		},

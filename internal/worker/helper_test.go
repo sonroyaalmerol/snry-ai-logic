@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
@@ -38,7 +38,7 @@ type env struct {
 	runner    *workertest.Runner
 	agy       *worker.AgyWorker
 	impl      *worker.ImplementWorker
-	endpoints quota.Endpoints
+	endpoints availability.Endpoints
 	widgets   *worker.Widgets
 
 	mu              sync.Mutex
@@ -82,7 +82,7 @@ func newEnv(t *testing.T) *env {
 	deps := worker.Deps{
 		Host:      e.fake,
 		Runner:    e.runner,
-		Doer:      quota.DefaultDoer(),
+		Doer:      availability.DefaultDoer(),
 		Endpoints: e.endpoints,
 		Store:     runstore.New(agentDir),
 		Widgets:   e.widgets,
@@ -131,7 +131,7 @@ func (e *env) startQuotaServer() {
 		}
 	}))
 	e.t.Cleanup(srv.Close)
-	e.endpoints = quota.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo", Go: srv.URL + "/go"}
+	e.endpoints = availability.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo", Go: srv.URL + "/go"}
 }
 
 func (e *env) exec(call workertest.Call) (worker.Result, error) {

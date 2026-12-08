@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 )
 
 const (
@@ -42,7 +41,7 @@ func ValidRole(role Role) bool {
 
 type Candidate struct {
 	Key          string
-	Availability func(ctx context.Context) (quota.Availability, error)
+	Availability func(ctx context.Context) (Availability, error)
 }
 
 type Replacement struct {
@@ -164,7 +163,7 @@ func ProviderOf(key string) string {
 
 type inflightCheck struct {
 	done  chan struct{}
-	avail quota.Availability
+	avail Availability
 	err   error
 }
 
@@ -172,11 +171,11 @@ type providerCache struct {
 	mu        sync.Mutex
 	entries   map[string]*inflightCheck
 	models    ports.Models
-	doer      quota.Doer
-	endpoints quota.Endpoints
+	doer      Doer
+	endpoints Endpoints
 }
 
-func (c *providerCache) probe(ctx context.Context, provider string, route quota.Route) (quota.Availability, error) {
+func (c *providerCache) probe(ctx context.Context, provider string, route Route) (Availability, error) {
 	c.mu.Lock()
 	if c.entries == nil {
 		c.entries = make(map[string]*inflightCheck)
@@ -187,21 +186,21 @@ func (c *providerCache) probe(ctx context.Context, provider string, route quota.
 		case <-existing.done:
 			return existing.avail, existing.err
 		case <-ctx.Done():
-			return quota.Availability{}, ctx.Err()
+			return Availability{}, ctx.Err()
 		}
 	}
 	entry := &inflightCheck{done: make(chan struct{})}
 	c.entries[provider] = entry
 	c.mu.Unlock()
 
-	avail, err := quota.ScoutAvailability(ctx, c.models, c.doer, c.endpoints, route)
+	avail, err := ScoutAvailability(ctx, c.models, c.doer, c.endpoints, route)
 	entry.avail = avail
 	entry.err = err
 	close(entry.done)
 	return avail, err
 }
 
-func ModelCandidates(models ports.Models, doer quota.Doer, endpoints quota.Endpoints, keys []string) []Candidate {
+func ModelCandidates(models ports.Models, doer Doer, endpoints Endpoints, keys []string) []Candidate {
 	cache := &providerCache{
 		models:    models,
 		doer:      doer,
@@ -217,30 +216,30 @@ func ModelCandidates(models ports.Models, doer quota.Doer, endpoints quota.Endpo
 		k := key
 		out = append(out, Candidate{
 			Key: k,
-			Availability: func(ctx context.Context) (quota.Availability, error) {
+			Availability: func(ctx context.Context) (Availability, error) {
 				if err := ctx.Err(); err != nil {
-					return quota.Availability{}, err
+					return Availability{}, err
 				}
 				if models == nil {
-					return quota.Availability{Status: quota.StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}, nil
+					return Availability{Status: StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}, nil
 				}
 				provider, id, _ := strings.Cut(k, "/")
 				if _, ok := models.Find(provider, id); !ok {
-					return quota.Availability{Status: quota.StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}, nil
+					return Availability{Status: StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}, nil
 				}
 				apiKey, err := models.APIKey(ctx, provider)
 				if err != nil {
 					if ctxErr := ctx.Err(); ctxErr != nil {
-						return quota.Availability{}, ctxErr
+						return Availability{}, ctxErr
 					}
-					return quota.Availability{Status: quota.StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}, nil
+					return Availability{Status: StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}, nil
 				}
 				if apiKey == "" {
-					return quota.Availability{Status: quota.StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}, nil
+					return Availability{Status: StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}, nil
 				}
-				route, ok := quota.RouteForProvider(provider)
+				route, ok := RouteForProvider(provider)
 				if !ok {
-					return quota.Availability{Status: quota.StatusUnknown, Detail: DetailQuotaMeterUnavailable}, nil
+					return Availability{Status: StatusUnknown, Detail: DetailQuotaMeterUnavailable}, nil
 				}
 				return cache.probe(ctx, provider, route)
 			},
@@ -279,7 +278,7 @@ func PrimaryCandidateKeys(available []ports.ModelRef, original, current string, 
 	return keys
 }
 
-func PrimaryCandidates(models ports.Models, doer quota.Doer, endpoints quota.Endpoints, original, current string, preferences []string) []Candidate {
+func PrimaryCandidates(models ports.Models, doer Doer, endpoints Endpoints, original, current string, preferences []string) []Candidate {
 	var avail []ports.ModelRef
 	if models != nil {
 		avail = models.Available()
@@ -332,7 +331,7 @@ func ChooseReplacement(
 
 	type checked struct {
 		key   string
-		avail quota.Availability
+		avail Availability
 		err   error
 	}
 	results := make([]checked, len(offered))
@@ -353,7 +352,7 @@ func ChooseReplacement(
 		if r.err != nil {
 			return "", r.err
 		}
-		if r.avail.Status != quota.StatusReady && !(role == RolePrimary && r.avail.Status == quota.StatusUnknown) {
+		if r.avail.Status != StatusReady && !(role == RolePrimary && r.avail.Status == StatusUnknown) {
 			continue
 		}
 		label := OptionLabelText(r.key, r.avail.Detail)
@@ -427,17 +426,17 @@ func ResolveModel(
 	now := host.Env().Now().UnixMilli()
 	canRestore := override == nil || override.Blocked == "" || now >= override.CheckAfter
 
-	var primary quota.Availability
+	var primary Availability
 	if canRestore {
 		primary, err = preferred.Availability(ctx)
 		if err != nil {
 			return "", err
 		}
 	} else {
-		primary = quota.Availability{Status: quota.StatusDepleted, Detail: DetailWaitingQuotaRecheck}
+		primary = Availability{Status: StatusDepleted, Detail: DetailWaitingQuotaRecheck}
 	}
 
-	if primary.Status == quota.StatusReady || (allowUnknownOriginal && override == nil && primary.Status == quota.StatusUnknown) {
+	if primary.Status == StatusReady || (allowUnknownOriginal && override == nil && primary.Status == StatusUnknown) {
 		if override != nil {
 			if err := ClearReplacement(agentDir, role); err != nil {
 				return "", err
@@ -462,7 +461,7 @@ func ResolveModel(
 			if err != nil {
 				return "", err
 			}
-			if avail.Status == quota.StatusReady || (role == RolePrimary && avail.Status == quota.StatusUnknown) {
+			if avail.Status == StatusReady || (role == RolePrimary && avail.Status == StatusUnknown) {
 				return current.Key, nil
 			}
 			var withoutOriginal []Candidate

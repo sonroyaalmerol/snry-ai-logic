@@ -15,7 +15,6 @@ import (
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 )
 
 func TestGuardrails_ChooseReplacementNoUI(t *testing.T) {
@@ -152,29 +151,29 @@ func TestChooseReplacementAndResolveModel(t *testing.T) {
 	candidates := []Candidate{
 		{
 			Key: "zai/glm-5.4",
-			Availability: func(context.Context) (quota.Availability, error) {
+			Availability: func(context.Context) (Availability, error) {
 				if zaiReady {
-					return quota.Availability{Status: quota.StatusReady, Detail: "90% included headroom"}, nil
+					return Availability{Status: StatusReady, Detail: "90% included headroom"}, nil
 				}
-				return quota.Availability{Status: quota.StatusDepleted, Detail: "0% included headroom"}, nil
+				return Availability{Status: StatusDepleted, Detail: "0% included headroom"}, nil
 			},
 		},
 		{
 			Key: "zai/glm-5.3-flash",
-			Availability: func(context.Context) (quota.Availability, error) {
-				return quota.Availability{Status: quota.StatusReady, Detail: "80% included headroom"}, nil
+			Availability: func(context.Context) (Availability, error) {
+				return Availability{Status: StatusReady, Detail: "80% included headroom"}, nil
 			},
 		},
 		{
 			Key: "ollama-cloud/mimo-v2.6-flash",
-			Availability: func(context.Context) (quota.Availability, error) {
-				return quota.Availability{Status: quota.StatusReady, Detail: "40% included headroom"}, nil
+			Availability: func(context.Context) (Availability, error) {
+				return Availability{Status: StatusReady, Detail: "40% included headroom"}, nil
 			},
 		},
 		{
 			Key: "anthropic/claude-sonnet-4",
-			Availability: func(context.Context) (quota.Availability, error) {
-				return quota.Availability{Status: quota.StatusUnknown, Detail: DetailQuotaMeterUnavailable}, nil
+			Availability: func(context.Context) (Availability, error) {
+				return Availability{Status: StatusUnknown, Detail: DetailQuotaMeterUnavailable}, nil
 			},
 		},
 	}
@@ -266,7 +265,7 @@ func TestModelCandidatesAndExtraCap(t *testing.T) {
 		return avail
 	}
 
-	endpoints := quota.Endpoints{
+	endpoints := Endpoints{
 		GLM:  srv.URL + "/glm",
 		Mimo: srv.URL + "/mimo",
 		Go:   srv.URL + "/go",
@@ -287,11 +286,11 @@ func TestModelCandidatesAndExtraCap(t *testing.T) {
 
 	ctx := context.Background()
 	a1, err := prim[0].Availability(ctx)
-	if err != nil || a1.Status != quota.StatusReady {
+	if err != nil || a1.Status != StatusReady {
 		t.Fatalf("prim[0] availability = (%+v, %v)", a1, err)
 	}
 	a2, err := prim[1].Availability(ctx)
-	if err != nil || a2.Status != quota.StatusReady {
+	if err != nil || a2.Status != StatusReady {
 		t.Fatalf("prim[1] availability = (%+v, %v)", a2, err)
 	}
 	if got := zaiHits.Load(); got != 1 {
@@ -299,13 +298,13 @@ func TestModelCandidatesAndExtraCap(t *testing.T) {
 	}
 
 	unmetered, err := prim[3].Availability(ctx)
-	if err != nil || unmetered != (quota.Availability{Status: quota.StatusUnknown, Detail: DetailQuotaMeterUnavailable}) {
+	if err != nil || unmetered != (Availability{Status: StatusUnknown, Detail: DetailQuotaMeterUnavailable}) {
 		t.Fatalf("unmetered availability = (%+v, %v)", unmetered, err)
 	}
 
 	noAuth := ModelCandidates(fake.Models(), srv.Client(), endpoints, []string{"noauth/m1"})
 	na, err := noAuth[0].Availability(ctx)
-	if err != nil || na != (quota.Availability{Status: quota.StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}) {
+	if err != nil || na != (Availability{Status: StatusUnavailable, Detail: DetailModelOrCredentialUnavailable}) {
 		t.Fatalf("noauth availability = (%+v, %v)", na, err)
 	}
 }

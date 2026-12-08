@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
@@ -58,7 +58,7 @@ func (e *env) enableRouter(t *testing.T, snap router.Snapshot, mutate func(*mode
 	deps := worker.Deps{
 		Host:       e.fake,
 		Runner:     e.runner,
-		Doer:       quota.DefaultDoer(),
+		Doer:       availability.DefaultDoer(),
 		Endpoints:  e.endpoints,
 		Store:      runstore.New(e.agentDir),
 		Widgets:    e.widgets,
@@ -446,7 +446,7 @@ func TestRouter_DisabledLeavesTheAgyWorkerAlone(t *testing.T) {
 		e.ollamaRemaining = 8
 		e.goLimited = false
 	})
-	bare := worker.Deps{Host: e.fake, Runner: e.runner, Doer: quota.DefaultDoer(), Endpoints: e.endpoints, Store: runstore.New(e.agentDir), Config: worker.Config{Models: func() modelconfig.Config {
+	bare := worker.Deps{Host: e.fake, Runner: e.runner, Doer: availability.DefaultDoer(), Endpoints: e.endpoints, Store: runstore.New(e.agentDir), Config: worker.Config{Models: func() modelconfig.Config {
 		cfg := modelconfig.Default()
 		cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 		return cfg

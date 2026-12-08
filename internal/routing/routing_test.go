@@ -12,10 +12,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 )
 
@@ -80,9 +80,9 @@ func TestGuardrails_ImplementersAndPrompt(t *testing.T) {
 }
 
 type pickerEnv struct {
-	endpoints quota.Endpoints
+	endpoints availability.Endpoints
 	models    ports.Models
-	doer      quota.Doer
+	doer      availability.Doer
 	setZai    func(used float64)
 }
 
@@ -127,7 +127,7 @@ func newPickerEnv(t *testing.T) *pickerEnv {
 		return "key", nil
 	}
 	return &pickerEnv{
-		endpoints: quota.Endpoints{
+		endpoints: availability.Endpoints{
 			GLM:  srv.URL + "/glm",
 			Mimo: srv.URL + "/mimo",
 			Go:   srv.URL + "/go",
@@ -142,12 +142,12 @@ func newPickerEnv(t *testing.T) *pickerEnv {
 	}
 }
 
-func geminiReady(context.Context) (quota.Availability, error) {
-	return quota.Availability{Status: quota.StatusReady, Detail: "80% Gemini quota remaining"}, nil
+func geminiReady(context.Context) (availability.Availability, error) {
+	return availability.Availability{Status: availability.StatusReady, Detail: "80% Gemini quota remaining"}, nil
 }
 
-func geminiOut(context.Context) (quota.Availability, error) {
-	return quota.Availability{Status: quota.StatusDepleted, Detail: "0% Gemini quota remaining"}, nil
+func geminiOut(context.Context) (availability.Availability, error) {
+	return availability.Availability{Status: availability.StatusDepleted, Detail: "0% Gemini quota remaining"}, nil
 }
 
 func TestGuardrails_PickImplementer(t *testing.T) {

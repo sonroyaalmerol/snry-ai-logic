@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"sync"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/compaction"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 )
 
@@ -94,8 +94,8 @@ type Server struct {
 	host      *RemoteHost
 	version   string
 	runner    worker.Runner
-	doer      quota.Doer
-	endpoints quota.Endpoints
+	doer      availability.Doer
+	endpoints availability.Endpoints
 
 	mu     sync.Mutex
 	engine *engine.Engine
@@ -111,11 +111,11 @@ func WithRunner(runner worker.Runner) ServerOption {
 	return func(s *Server) { s.runner = runner }
 }
 
-func WithDoer(doer quota.Doer) ServerOption {
+func WithDoer(doer availability.Doer) ServerOption {
 	return func(s *Server) { s.doer = doer }
 }
 
-func WithEndpoints(endpoints quota.Endpoints) ServerOption {
+func WithEndpoints(endpoints availability.Endpoints) ServerOption {
 	return func(s *Server) { s.endpoints = endpoints }
 }
 
@@ -124,7 +124,7 @@ func NewServer(conn *Conn, opts ...ServerOption) *Server {
 		conn:    conn,
 		version: Version,
 		runner:  worker.ExecRunner{},
-		doer:    quota.DefaultDoer(),
+		doer:    availability.DefaultDoer(),
 	}
 	for _, opt := range opts {
 		opt(s)

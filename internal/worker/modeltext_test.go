@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
@@ -26,7 +26,7 @@ func (e *env) useModels(models modelconfig.Config) {
 	deps := worker.Deps{
 		Host:      e.fake,
 		Runner:    e.runner,
-		Doer:      quota.DefaultDoer(),
+		Doer:      availability.DefaultDoer(),
 		Endpoints: e.endpoints,
 		Store:     runstore.New(e.agentDir),
 		Widgets:   e.widgets,

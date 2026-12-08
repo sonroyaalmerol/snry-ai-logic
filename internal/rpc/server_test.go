@@ -23,7 +23,6 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/rpc"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/rpc/rpctest"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
@@ -48,7 +47,7 @@ type harness struct {
 	server    *rpc.Server
 	core      *rpc.Conn
 	peer      *rpc.Conn
-	endpoints quota.Endpoints
+	endpoints availability.Endpoints
 }
 
 func newHarness(t *testing.T, opts ...rpc.ServerOption) *harness {
@@ -104,7 +103,7 @@ func (h *harness) startQuotaServer() {
 		}
 	}))
 	h.t.Cleanup(srv.Close)
-	h.endpoints = quota.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo", Go: srv.URL + "/go"}
+	h.endpoints = availability.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo", Go: srv.URL + "/go"}
 }
 
 func (h *harness) route(call workertest.Call) (worker.Result, error) {

@@ -14,10 +14,10 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/runstore"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
@@ -46,7 +46,7 @@ type env struct {
 	runner   *workertest.Runner
 	engine   *engine.Engine
 
-	endpoints quota.Endpoints
+	endpoints availability.Endpoints
 
 	mu              sync.Mutex
 	zaiUsed         float64
@@ -91,7 +91,7 @@ func newEnv(t *testing.T) *env {
 	}
 	e.runner = &workertest.Runner{}
 	e.runner.Handler = e.route
-	e.engine = engine.New(e.fake, e.runner, quota.DefaultDoer(), engine.Config{AgentDir: agentDir, Endpoints: e.endpoints})
+	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: agentDir, Endpoints: e.endpoints})
 	return e
 }
 
@@ -424,5 +424,5 @@ func (e *env) startQuotaServer() {
 		}
 	}))
 	e.t.Cleanup(srv.Close)
-	e.endpoints = quota.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo", Go: srv.URL + "/go"}
+	e.endpoints = availability.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo", Go: srv.URL + "/go"}
 }

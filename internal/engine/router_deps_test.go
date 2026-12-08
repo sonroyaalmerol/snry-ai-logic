@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 )
@@ -49,7 +49,7 @@ func TestEngineWiresTheRouterIntoTheWorkers(t *testing.T) {
 		deciderCalls++
 		return ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: `{"c":"reasoning","p":0.9}`}}}, nil
 	}
-	routed := engine.New(e.fake, e.runner, quota.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
+	routed := engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
 	e.set(func() { e.geminiRemaining = 0.8 })
 	run := e.store.RunDir("run-escal")
 	must(t, os.MkdirAll(filepath.Join(run, "04_execute", "output"), 0o700))
