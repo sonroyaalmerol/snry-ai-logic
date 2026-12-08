@@ -67,9 +67,8 @@ Runs are stored in `<agentDir>/workflows/mwp/runs/`.
 
 The models come from what the harnesses list: Pi's available models and the models
 the agy CLI runs (`agy models`). There is no separate model list. The optional
-`<agentDir>/mwp-models.json` only sets role preferences; each top-level key you set
-replaces the default (no preferences, so a role uses every listed model in the
-harness's order).
+`<agentDir>/mwp-models.json` configures role preferences, routing and primary model
+presets. Without role preferences, a role uses every listed model in the harness's order.
 
 | Key | Purpose |
 |---|---|
@@ -80,6 +79,7 @@ harness's order).
 | `compaction` | Models for a manual `/compact`. |
 | `preferences` | Order of suggested replacements for the primary model. |
 | `router` | Optional model routing with a decision model. |
+| `presets` | Ordered overrides for primary model behavior (below). |
 
 Model ids are `provider/id`, except `antigravity` entries, which are bare agy model
 ids. A preference no harness lists is reported as stale, never substituted.
@@ -107,6 +107,58 @@ snry-mwp router refresh --agent-dir ~/.pi/agent
 
 Provider credentials stay in Pi's environment or `auth.json`. Never put them in
 `mwp-models.json`.
+
+### Primary model presets
+
+Presets tune the workflow for the primary model without changing the model or tool schemas.
+Claude and unknown models keep the original kickoff, strict enum parsing and two Pi
+reminders for a stage turn that ends without a handoff. Other builtin families add
+kickoff instructions, use a tool-call reminder up to three times and accept enum variations.
+
+| Name | Match patterns |
+|---|---|
+| `claude` | `anthropic/*`, `*claude*` |
+| `deepseek` | `deepseek/*`, `*deepseek*` |
+| `openai` | `openai/*`, `*/gpt-*`, `*/o1*`, `*/o3*`, `*/o4*` |
+| `google` | `google/*`, `*gemini*` |
+| `openweights` | `*qwen*`, `*kimi*`, `*moonshot*`, `*glm*`, `*zhipu*` |
+
+Matching uses the entire `provider/id`, case-insensitively; `*` can span `/`.
+The first matching user preset wins, followed by unshadowed builtins in table order.
+If there is no match or no model, the fallback is `claude`. A unique, non-empty
+`name` shadows a builtin of the same name everywhere, including the fallback. Only
+its match patterns are inherited if `match` is omitted or empty; other fields are
+replaced, not merged. New names require at least one non-empty match pattern. A
+configuration override replaces the whole user preset list.
+
+For example, to use the same instructions for every model and recognize requests
+such as “harden the auth middleware against replay”:
+
+```json
+{
+  "presets": [{
+    "name": "local",
+    "match": ["*"],
+    "kickoffExtra": ["Call mwp_handoff to finish this stage."],
+    "nudge": "Continue {stage} with a tool call.",
+    "maxNudges": 3,
+    "lenientArgs": true,
+    "intentVerbs": ["harden"]
+  }]
+}
+```
+
+`kickoffExtra` appends nonblank lines (≤1000 bytes each, ≤4096 bytes total).
+`nudge` (≤1000 bytes) substitutes the stage label for `{stage}`. `maxNudges` is
+0–5 (default 2); zero warns immediately. `lenientArgs` ignores case, outer whitespace
+and one matching pair of quotes or backticks on stage, action and outcome values
+that reach the engine. Outcomes must still be `advance`, `done` or `blocked`.
+`intentVerbs` adds leading action verbs to the workflow-start heuristic; each must
+match `^[a-z][a-z-]{1,30}$`. Builtins add none.
+
+In Pi, separating reasoning (`reasoning_content` or `<think>`) from visible text
+and interpreting native tool calls are provider responsibilities. snry-mwp does
+not strip reasoning or execute tool calls written as text.
 
 ## Development
 
