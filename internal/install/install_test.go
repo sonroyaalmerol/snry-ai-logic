@@ -616,11 +616,20 @@ func TestLookup(t *testing.T) {
 	if err != nil || target.Name() != "pi" {
 		t.Fatalf("Lookup(pi) = %v, %v", target, err)
 	}
+	if target, err = Lookup("agy"); err != nil || target.Name() != "agy" {
+		t.Fatalf("Lookup(agy) = %v, %v", target, err)
+	}
 	if _, err := Lookup("nope"); !errors.Is(err, ErrUnknownTarget) || !strings.Contains(err.Error(), "nope") {
 		t.Fatalf("Lookup(nope) = %v, want %v naming the target", err, ErrUnknownTarget)
 	}
-	if !slices.Equal(Names(), []string{"pi"}) {
-		t.Fatalf("names = %s, want pi", strings.Join(Names(), " "))
+	if !slices.Equal(Names(), []string{"pi", "agy"}) {
+		t.Fatalf("names = %s, want pi agy", strings.Join(Names(), " "))
+	}
+	if _, ok := Target(Pi{}).(Hinter); ok {
+		t.Fatal("the pi target must not offer hints")
+	}
+	if _, ok := Target(Agy{}).(Hinter); !ok {
+		t.Fatal("the agy target must offer hints")
 	}
 }
 

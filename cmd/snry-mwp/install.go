@@ -13,6 +13,7 @@ import (
 
 type installOpts struct {
 	target      string
+	host        string
 	prefix      string
 	agentDir    string
 	force       bool
@@ -27,6 +28,7 @@ func installFlags(args []string, uninstall bool) (installOpts, error) {
 		command = cmdUninstall
 	}
 	values := map[string]*string{
+		flagHost:     &opts.host,
 		flagPrefix:   &opts.prefix,
 		flagAgentDir: &opts.agentDir,
 	}
@@ -64,6 +66,12 @@ func installFlags(args []string, uninstall bool) (installOpts, error) {
 		return opts, fmt.Errorf(ErrUninstallFlagFmt, flagForce)
 	case uninstall && opts.writeModels:
 		return opts, fmt.Errorf(ErrUninstallFlagFmt, flagWriteModels)
+	case opts.host != "" && opts.target != "" && opts.host != opts.target:
+		return opts, fmt.Errorf(ErrInstallHostConflictFmt, command, flagHost, opts.host, opts.target)
+	case opts.host != "":
+		opts.target = opts.host
+	case opts.target == "":
+		opts.target = defaultTarget
 	}
 	return opts, nil
 }
@@ -72,9 +80,6 @@ func installCommand(args []string, uninstall bool, stdout, stderr io.Writer) int
 	opts, err := installFlags(args, uninstall)
 	if err != nil {
 		return usage(stderr, err)
-	}
-	if opts.target == "" {
-		opts.target = defaultTarget
 	}
 	target, err := install.Lookup(opts.target)
 	if err != nil {
@@ -110,6 +115,14 @@ func installCommand(args []string, uninstall bool, stdout, stderr io.Writer) int
 		fmt.Fprintf(stdout, InstallDryRunFmt, version, opts.target)
 	default:
 		fmt.Fprintf(stdout, InstallDoneFmt, version, opts.target)
+	}
+	if uninstall {
+		return exitOK
+	}
+	if hinter, ok := target.(install.Hinter); ok {
+		for _, hint := range hinter.Hints(env, res.Record) {
+			fmt.Fprintf(stdout, InstallHintFmt, hint)
+		}
 	}
 	return exitOK
 }

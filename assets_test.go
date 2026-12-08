@@ -9,6 +9,8 @@ import (
 )
 
 var embedded = []string{
+	"adapters/agy/README.md",
+	"adapters/agy/rules/mwp.md",
 	"adapters/pi/bin.ts",
 	"adapters/pi/index.ts",
 	"adapters/pi/package.json",
@@ -22,7 +24,7 @@ var embedded = []string{
 	"workflows/mwp/workers/review.md",
 }
 
-func TestFilesEmbedsTheContractsAndThePiAdapter(t *testing.T) {
+func TestFilesEmbedsTheContractsThePiAdapterAndTheAgyBundle(t *testing.T) {
 	var got []string
 	err := fs.WalkDir(FS, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -43,7 +45,7 @@ func TestFilesEmbedsTheContractsAndThePiAdapter(t *testing.T) {
 			t.Errorf("fs.Stat(Files(), %q) = %+v, %v, want a non-empty regular file", path, info, err)
 		}
 	}
-	for _, path := range []string{"adapters/pi/tests", "adapters/pi/node_modules", "adapters/pi/tsconfig.json", "workflows/mwp/runs"} {
+	for _, path := range []string{"adapters/pi/tests", "adapters/pi/node_modules", "adapters/pi/tsconfig.json", "adapters/agy/plugin.json", "adapters/agy/mcp_config.json", "adapters/agy/hooks.json", "workflows/mwp/runs"} {
 		if _, err := fs.Stat(FS, path); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("fs.Stat(FS, %q) = %v, want %v", path, err, fs.ErrNotExist)
 		}

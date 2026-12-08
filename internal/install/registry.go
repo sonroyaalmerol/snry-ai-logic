@@ -13,8 +13,12 @@ type Target interface {
 	Plan(env Env, opts Options, rec TargetRecord) ([]Op, error)
 }
 
+type Hinter interface {
+	Hints(env Env, rec TargetRecord) []string
+}
+
 func Targets() []Target {
-	return []Target{Pi{}}
+	return []Target{Pi{}, Agy{}}
 }
 
 func Lookup(name string) (Target, error) {

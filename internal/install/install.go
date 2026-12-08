@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -45,6 +46,7 @@ type Env struct {
 	Exe      string
 	Version  string
 	Getenv   func(string) string
+	LookPath func(string) (string, error)
 	Assets   fs.FS
 }
 
@@ -74,6 +76,7 @@ type Line struct {
 
 type Result struct {
 	Target string
+	Record TargetRecord
 	Lines  []Line
 }
 
@@ -113,7 +116,7 @@ func Install(t Target, env Env, opts Options) (Result, error) {
 			}
 		}
 	}
-	rec = TargetRecord{AgentDir: rec.AgentDir}
+	rec = TargetRecord{AgentDir: rec.AgentDir, StateDir: rec.StateDir}
 	created := map[string]bool{}
 	res := Result{Target: t.Name()}
 	for _, op := range ops {
@@ -130,7 +133,7 @@ func Install(t Target, env Env, opts Options) (Result, error) {
 			}
 		}
 		for _, dir := range dirs {
-			if recordable(dir, env.Prefix, rec.AgentDir) {
+			if recordable(dir, env.Prefix, rec.AgentDir, rec.StateDir) {
 				created[dir] = true
 			}
 		}
@@ -155,6 +158,7 @@ func Install(t Target, env Env, opts Options) (Result, error) {
 	}
 	slices.Sort(rec.Dirs)
 	rec.Dirs = slices.Compact(rec.Dirs)
+	res.Record = rec
 	if opts.DryRun {
 		return res, nil
 	}
@@ -253,6 +257,9 @@ func prepare(t Target, env Env, opts Options) (Env, TargetRecord, []Op, error) {
 	if env.Getenv == nil {
 		env.Getenv = func(string) string { return "" }
 	}
+	if env.LookPath == nil {
+		env.LookPath = exec.LookPath
+	}
 	if env.Prefix == "" {
 		return env, TargetRecord{}, nil, errors.New("the install prefix is empty")
 	}
@@ -268,6 +275,11 @@ func prepare(t Target, env Env, opts Options) (Env, TargetRecord, []Op, error) {
 	rec.AgentDir, err = filepath.Abs(rec.AgentDir)
 	if err != nil {
 		return env, rec, nil, err
+	}
+	if rec.StateDir != "" {
+		if rec.StateDir, err = filepath.Abs(rec.StateDir); err != nil {
+			return env, rec, nil, err
+		}
 	}
 	ops, err := t.Plan(env, opts, rec)
 	return env, rec, ops, err
@@ -627,8 +639,12 @@ func knownFiles(ops []Op) map[string][]string {
 	return known
 }
 
-func recordable(dir, prefix, agentDir string) bool {
-	return within(dir, prefix) || (within(dir, agentDir) && dir != agentDir)
+func recordable(dir, prefix, agentDir, stateDir string) bool {
+	return within(dir, prefix) || owned(dir, agentDir) || owned(dir, stateDir)
+}
+
+func owned(dir, root string) bool {
+	return within(dir, root) && dir != root
 }
 
 func within(path, root string) bool {

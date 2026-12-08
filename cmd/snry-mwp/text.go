@@ -29,6 +29,7 @@ const (
 	flagCategoriesURL = "--categories-url"
 	flagRelease       = "--release"
 	flagSite          = "--site"
+	flagHost          = "--host"
 	flagPrefix        = "--prefix"
 	flagForce         = "--force"
 	flagDryRun        = "--dry-run"
@@ -64,9 +65,9 @@ Commands:
                          Download the latest LiveBench release listed by the leaderboard page (default site: livebench.ai), or the table at --url, with its category map, then write the snapshot like import. A failed download exits 1 without writing.
   mcp                    Serve the MWP tools to the agy CLI over MCP stdio (newline-delimited JSON-RPC 2.0 on stdin/stdout): initialize, ping, tools/list and tools/call. The workspace comes from the client's roots or SNRY_MWP_AGY_WORKSPACE; state lives in SNRY_MWP_AGY_DIR, else XDG_CONFIG_HOME/snry-mwp/agy, else ~/.config/snry-mwp/agy. Logs go to stderr only.
   hook <event>           Run one agy hook (%s) on the JSON payload read from stdin. pre-tool-use prints {"decision":"deny","reason":...} when the active MWP stage forbids the tool, session-start adds the active stage as additional context, and stop asks for a continuation ({"decision":"block"}) while a stage has no handoff. Always exits 0; failures are logged to stderr and the call is allowed.
-  install [target] [--prefix DIR] [--agent-dir DIR] [--force] [--dry-run] [--write-models]
-                         Copy the running binary and the pi adapter into DIR (default: ~/.local/share/snry-mwp), link the adapter into the agent directory as the snry-mwp-pi extension and copy the workflow contracts there, replacing older copies. --force replaces a link that points elsewhere, --dry-run prints the actions without writing, --write-models seeds mwp-models.json when it is absent. A conflicting link exits 1.
-  uninstall [target] [--prefix DIR] [--agent-dir DIR] [--dry-run]
+  install [target] [--host HOST] [--prefix DIR] [--agent-dir DIR] [--force] [--dry-run] [--write-models]
+                         Copy the running binary into DIR (default: ~/.local/share/snry-mwp) and set up the host target: pi (the default) links the adapter into the agent directory as the snry-mwp-pi extension and copies the workflow contracts there; agy writes the plugin into DIR/adapters/agy (plugin.json, mcp_config.json and hooks.json pointing at DIR/bin/snry-mwp, plus the rules), links it into agy's config directory (--agent-dir, default ~/.gemini/config) as plugins/snry-mwp, copies the contracts into the state directory (SNRY_MWP_AGY_DIR, else XDG_CONFIG_HOME/snry-mwp/agy, else ~/.config/snry-mwp/agy) and prints notes about missing prerequisites. --host selects the target like the positional argument. --force replaces a link that points elsewhere, --dry-run prints the actions without writing, --write-models seeds mwp-models.json when it is absent. A conflicting link exits 1.
+  uninstall [target] [--host HOST] [--prefix DIR] [--agent-dir DIR] [--dry-run]
                          Remove what install recorded for target: the link, the contracts, the binary and the prefix, keeping runs/ and mwp-models.json. %s
 
 Scout params is one JSON object with the tool arguments, evaluated in the current directory:
@@ -107,18 +108,20 @@ Scout prints the tool text and one newline to stdout. On failure it prints the r
 	RouterWrittenFmt        = "wrote %s: %d models, release %s\n"
 	RouterReleaseUnknown    = "unknown"
 
-	ErrInstallFlagFmt      = "unknown %s flag %q"
-	ErrInstallFlagValueFmt = "%s flag %s needs a value"
-	ErrInstallTargetsFmt   = "%s takes at most one target"
-	ErrUninstallFlagFmt    = "uninstall takes no %s"
-	ErrInstallExeFmt       = "locate the snry-mwp binary: %v"
-	InstallLineFmt         = "%s %s\n"
-	InstallLinkFmt         = "%s %s -> %s\n"
-	InstallDoneFmt         = "installed snry-mwp %s for %s\n"
-	UninstallDoneFmt       = "uninstalled snry-mwp for %s\n"
-	InstallDryRunFmt       = "would install snry-mwp %s for %s\n"
-	UninstallDryRunFmt     = "would uninstall snry-mwp for %s\n"
-	InstallTargetsFmt      = "Targets: %s; the default target is %s."
+	ErrInstallFlagFmt         = "unknown %s flag %q"
+	ErrInstallFlagValueFmt    = "%s flag %s needs a value"
+	ErrInstallTargetsFmt      = "%s takes at most one target"
+	ErrInstallHostConflictFmt = "%s takes %s or a positional target, not both: %q and %q differ"
+	ErrUninstallFlagFmt       = "uninstall takes no %s"
+	ErrInstallExeFmt          = "locate the snry-mwp binary: %v"
+	InstallLineFmt            = "%s %s\n"
+	InstallLinkFmt            = "%s %s -> %s\n"
+	InstallHintFmt            = "note: %s\n"
+	InstallDoneFmt            = "installed snry-mwp %s for %s\n"
+	UninstallDoneFmt          = "uninstalled snry-mwp for %s\n"
+	InstallDryRunFmt          = "would install snry-mwp %s for %s\n"
+	UninstallDryRunFmt        = "would uninstall snry-mwp for %s\n"
+	InstallTargetsFmt         = "Targets: %s; the default target is %s."
 )
 
 var usageText = fmt.Sprintf(UsageFmt, worker.ScoutFilesDesc, worker.ScoutSearchDesc, worker.ScoutReadDesc, hookEvents, fmt.Sprintf(InstallTargetsFmt, strings.Join(install.Names(), ", "), defaultTarget))

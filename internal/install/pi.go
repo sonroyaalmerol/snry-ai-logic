@@ -49,23 +49,36 @@ func (Pi) Plan(env Env, opts Options, rec TargetRecord) ([]Op, error) {
 		ops = append(ops, Op{Kind: OpFile, Path: filepath.Join(adapter, name), Asset: piAdapterDir + "/" + name})
 	}
 	ops = append(ops, Op{Kind: OpLink, Path: filepath.Join(rec.AgentDir, "extensions", piExtension), Target: adapter})
+	ops, err := appendContracts(ops, env, rec.AgentDir)
+	if err != nil {
+		return nil, err
+	}
+	if opts.WriteModels {
+		op, err := modelsFile(rec.AgentDir)
+		if err != nil {
+			return nil, err
+		}
+		ops = append(ops, op)
+	}
+	return ops, nil
+}
+
+func appendContracts(ops []Op, env Env, root string) ([]Op, error) {
 	err := fs.WalkDir(env.Assets, contractsDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
 		rel := strings.TrimPrefix(path, contractsDir+"/")
-		ops = append(ops, Op{Kind: OpFile, Path: filepath.Join(rec.AgentDir, filepath.FromSlash(contractsDir), filepath.FromSlash(rel)), Asset: path})
+		ops = append(ops, Op{Kind: OpFile, Path: filepath.Join(root, filepath.FromSlash(contractsDir), filepath.FromSlash(rel)), Asset: path})
 		return nil
 	})
+	return ops, err
+}
+
+func modelsFile(root string) (Op, error) {
+	data, err := json.MarshalIndent(modelconfig.Default(), "", "\t")
 	if err != nil {
-		return nil, err
+		return Op{}, err
 	}
-	if opts.WriteModels {
-		data, err := json.MarshalIndent(modelconfig.Default(), "", "\t")
-		if err != nil {
-			return nil, err
-		}
-		ops = append(ops, Op{Kind: OpFile, Keep: true, Path: filepath.Join(rec.AgentDir, modelconfig.FileName), Data: append(data, '\n')})
-	}
-	return ops, nil
+	return Op{Kind: OpFile, Keep: true, Path: filepath.Join(root, modelconfig.FileName), Data: append(data, '\n')}, nil
 }

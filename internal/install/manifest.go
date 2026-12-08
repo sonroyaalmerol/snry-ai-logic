@@ -20,6 +20,7 @@ type Manifest struct {
 
 type TargetRecord struct {
 	AgentDir string   `json:"agentDir"`
+	StateDir string   `json:"stateDir,omitempty"`
 	Files    []string `json:"files,omitempty"`
 	Links    []Link   `json:"links,omitempty"`
 	Dirs     []string `json:"dirs,omitempty"`
