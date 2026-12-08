@@ -67,10 +67,12 @@ class Link {
 	private readonly serving = new Map<string, AbortController>();
 	peer: HostHandler | undefined;
 	notify: ((method: string, params: Params) => void) | undefined;
-	private readonly write: (frame: string) => void;
+	private readonly write: (frame: string) => boolean;
+	private readonly unavailable: (() => Error) | undefined;
 
-	constructor(write: (frame: string) => void) {
+	constructor(write: (frame: string) => boolean, unavailable?: () => Error) {
 		this.write = write;
+		this.unavailable = unavailable;
 	}
 
 	call(method: string, params: Params, signal?: AbortSignal): Promise<unknown> {
@@ -91,7 +93,11 @@ class Link {
 				entry.cleanup = () => signal.removeEventListener("abort", onAbort);
 			}
 			this.pending.set(id, entry);
-			this.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+			if (!this.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }))) {
+				this.pending.delete(id);
+				entry.cleanup?.();
+				reject(this.unavailable?.() ?? new Error("not running"));
+			}
 		});
 	}
 
@@ -182,7 +188,10 @@ class Core {
 		this.onFail = events.onFail;
 		this.failure = failure;
 		this.noticePending = failure !== undefined;
-		this.link = new Link((frame) => this.write(frame));
+		this.link = new Link(
+			(frame) => this.write(frame),
+			() => new Error(this.down ? this.stoppedMessage : stoppedPrefix + "not running"),
+		);
 		this.link.notify = (method, params) => {
 			if (method === updateMethod && typeof params.callId === "string" && typeof params.text === "string") events.onUpdate(params.callId, params.text);
 		};
@@ -232,6 +241,7 @@ class Core {
 	}
 
 	private spawn(params: Params): Promise<void> {
+		this.intentional = false;
 		const child = spawn(this.binary, ["serve"], { stdio: ["pipe", "pipe", "pipe"] });
 		this.child = child;
 		child.stdout.setEncoding("utf8");
@@ -252,7 +262,10 @@ class Core {
 		child.on("error", (error) => this.fail(`could not start "${this.binary} serve": ${error.message}`));
 		child.on("close", (code, signal) => {
 			this.child = undefined;
-			if (this.intentional) return;
+			if (this.intentional) {
+				this.link.fail(new Error(stoppedPrefix + "stopped"));
+				return;
+			}
 			const status = code === null ? `was killed by ${signal ?? "a signal"}` : `exited with code ${code}`;
 			this.fail(`${status}${this.stderrTailSuffix()}`);
 		});
@@ -266,10 +279,11 @@ class Core {
 		);
 	}
 
-	private write(frame: string): void {
+	private write(frame: string): boolean {
 		const child = this.child;
-		if (!child || !child.stdin.writable) return;
+		if (!child || !child.stdin.writable) return false;
 		child.stdin.write(frame + "\n");
+		return true;
 	}
 
 	private stderrTailSuffix(): string {
