@@ -40,8 +40,8 @@ Set `SNRY_MWP_BIN` to make the adapter use a different binary.
 
 ## Upgrade
 
-Run `install` again with the same flags, then `/reload`. Use `--force` if the
-extension link was made by hand.
+Run `install` again with the same flags (or `task install` from a checkout), then
+restart Pi or run `/reload`. Use `--force` if the extension link was made by hand.
 
 ## Uninstall
 
@@ -82,7 +82,12 @@ presets. Without role preferences, a role uses every listed model in the harness
 | `presets` | Ordered overrides for primary model behavior (below). |
 
 Model ids are `provider/id`, except `antigravity` entries, which are bare agy model
-ids. A preference no harness lists is reported as stale, never substituted.
+ids. Role lists and `router.workerCandidates` also accept `*` globs (such as
+`ollama-cloud/*`), which expand to every matching inventory model in inventory order
+without duplicates. A preference or glob no harness lists is ignored and reported in a
+`config: not in inventory (ignored): …` note, never substituted; when a configured
+chain omits an available quota provider altogether, a
+`config: no <provider> models in <role> chain` note reports the gap.
 Unknown fields and invalid values are rejected; check a
 file with `snry-mwp describe --agent-dir DIR`, which exits 1 on errors.
 
@@ -111,18 +116,29 @@ Provider credentials stay in Pi's environment or `auth.json`. Never put them in
 ### Router model rules
 
 The router classifies each model id into a family, an open-weight flag and a tier
-(`light`, `standard`, `frontier`) from the id alone. Known proprietary families are
-`claude`, `gpt`, the `o[134]` series, `gemini`, `grok`, `mistral-large`/`codestral`,
-`command`, `sonar`, `nova` and `reka`; known open families include `gpt-oss`, `qwen`,
-`kimi`, `glm`, `deepseek`, `minimax`, `mimo`, `llama`, `gemma` and the open Mistral
-models. Unknown ids are treated as open and standard tier. A model is `light` when its id
+(`light`, `standard`, `frontier`) from the id alone: Pi exposes only cost and context
+window, quota providers use shadow prices, and the LiveBench parser keeps numerical
+scores without license or organization metadata. Known proprietary families are
+`claude`, `gpt`, the `o[134]` series, `gemini`, `grok`, `mistral-large` (except
+`mistral-large-4`)/`mistral-medium`/`magistral-medium`/`codestral`, proprietary `qwen`
+(`qwen-max`, `qwen*-max`, `qwen-plus`, `qwen-turbo`), `muse` (`muse-spark`, `muse-*`
+other than `muse-*-open`), `command`, `sonar`, `nova` and `reka`; known open families
+include `gpt-oss`, open `qwen`/`qwq`, `longcat`, `step`/`stepfun`, `hunyuan`,
+`muse-*-open`, `kimi`, `glm`, `deepseek`, `minimax`, `mimo`, `llama`, `gemma` and the
+open Mistral models (including `mistral-large-4`). Unknown ids are treated as open and
+standard tier. A model is `light` when its id
 has a whole token `mini`, `nano`, `flash`, `haiku`, `lite`, `small`, `tiny`, `air` or
 `fast`, or its largest parameter token (`8b`, `20b`) is at most 32b.
 
 Providers listed in `openWeightProviders` (default `opencode-go` and `ollama-cloud`) only
 serve open-weight models. Known proprietary models behind them are excluded before
-ranking and reported in a `router: ineligible` note; unknown families are allowed, and an
-explicitly requested model bypasses the check. Set the list to `[]` to disable the rule.
+ranking and reported in a `router: ineligible` note, while an explicitly requested
+model bypasses the check. Unknown families on open-weight-only providers are allowed by
+default and listed in a
+`router: unclassified family on open-weight-only provider (allowed): …` note;
+`unknownFamilies` maps `provider/id` globs to `allow` or `deny` (longest glob wins) so
+you can block unclassified ids per provider without waiting for a table update. Set
+`openWeightProviders` to `[]` to disable the rule.
 `modelClasses` maps `provider/id` globs to `open` or `proprietary` and overrides the
 family classification; when several globs match, the longest wins.
 
@@ -138,9 +154,19 @@ at 0.9) and lifts the ceiling one tier, up to `frontier`.
 To rank quality, the router resolves an id to a LiveBench entry by trying the configured
 alias, the id after the first and last `/`, a case-insensitive match, the name without a
 `:tag`, without a date suffix (`-20251103`, `-2025-11-03`) and without `-latest`,
-`-preview` or `-highspeed`. Models missing from the snapshot are not ranked but remain
-fallbacks in configured order ahead of demoted models, so keep chains free of models you
-do not want as fallbacks.
+`-preview` or `-highspeed`. When a snapshot is loaded, candidate order is: ranked known
+models, other known models (such as above-ceiling or below-floor entries) in configured
+order, demoted known models, and finally unscored models (those missing from LiveBench,
+noted under `router: unscored (not in LiveBench; tried last): …`, with demoted unscored
+models last). `unscored` defaults to `"fallback"` so an incomplete snapshot cannot
+exhaust a chain; set `unscored` to `"drop"` to omit unscored models whenever at least
+one scored candidate remains. Without a usable snapshot, configured order is kept ahead
+of demoted models.
+
+After an implementer quota failure, the whole provider is skipped for the rest of the
+session and its remaining candidates are reported in a
+`router: skipped this session after a quota failure (<provider>): …` note rather than
+appearing in the candidate or not-ready listings.
 
 Keep `decider` and any classifier cheap and explicit: a small `classify`-mode model is
 enough, frontier models are reserved for the roles that need them.
@@ -150,10 +176,13 @@ enough, frontier models are reserved for the roles that need them.
   "enabled": true,
   "decider": "cloudflare-workers-ai/@cf/cloudflare/clef-flash",
   "deciderMode": "classify",
+  "unscored": "fallback",
   "openWeightProviders": ["opencode-go", "ollama-cloud"],
+  "unknownFamilies": {"opencode-go/*": "deny"},
   "modelClasses": {"opencode-go/big-*": "proprietary"},
   "tiers": {"openai-codex/*": "standard", "openai-codex/gpt-6.2-*": "frontier"},
-  "maxTier": {"execute": "standard", "discover": "standard", "default": "frontier"}
+  "maxTier": {"execute": "standard", "discover": "standard", "default": "frontier"},
+  "workerCandidates": ["opencode-go/*", "ollama-cloud/*"]
 }}
 ```
 
