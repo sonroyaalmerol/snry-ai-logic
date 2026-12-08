@@ -3,6 +3,7 @@ import os
 import pathlib
 import queue
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -18,6 +19,38 @@ stages = [
 
 def git(repo, *args):
     return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+
+def parse_model_key(value):
+    provider, _, ident = value.partition("/")
+    if not provider or not ident:
+        raise SystemExit(f"expected provider/id, got {value!r}; set MWP_LIVE_PRIMARY=provider/id")
+    return provider, ident
+
+def model_key(model):
+    return f"{model['provider']}/{model['id']}"
+
+def available_models(config, repo, root, timeout=120):
+    errors = root / "probe-stderr.log"
+    with errors.open("w+") as err:
+        proc = subprocess.Popen(["pi", "--agent-dir", str(config), "--mode", "rpc", "--no-session", "--no-mcp", "--no-skills", "--no-context-files", "--no-approve"], cwd=repo, env={**os.environ, "SNRY_MWP_BIN": str(source / "bin" / "snry-mwp")}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True)
+        watchdog = threading.Timer(timeout, proc.kill)
+        watchdog.start()
+        try:
+            proc.stdin.write(json.dumps({"id": "models", "type": "get_available_models"}) + "\n")
+            proc.stdin.flush()
+            for line in proc.stdout:
+                if not line.startswith("{"):
+                    continue
+                event = json.loads(line)
+                if event.get("type") == "response" and event.get("id") == "models":
+                    if not event.get("success"):
+                        sys.exit(f"get_available_models failed: {event.get('error')}")
+                    return event["data"]["models"]
+            sys.exit(f"pi closed before listing models: {errors.read_text()[-2000:]}")
+        finally:
+            watchdog.cancel()
+            proc.terminate()
+            proc.wait(timeout=10)
 
 def run():
     audit_only = os.environ.get("MWP_FINISH_AUDIT") == "1"
@@ -42,7 +75,19 @@ def run():
         (config / "workflows" / "mwp").mkdir(parents=True)
         (config / "workflows" / "mwp" / "stages").symlink_to(source / "workflows" / "mwp" / "stages")
         (config / "workflows" / "mwp" / "workers").symlink_to(source / "workflows" / "mwp" / "workers")
-        (config / "settings.json").write_text(json.dumps({"defaultProvider": "zai", "defaultModel": "glm-5.3-flash", "defaultThinkingLevel": "off", "retry": {"enabled": False}, "cacheWarming": "off", "compaction": {"keepRecentTokens": 1}}))
+        settings = {"defaultThinkingLevel": "off", "retry": {"enabled": False}, "cacheWarming": "off", "compaction": {"keepRecentTokens": 1}}
+        (config / "settings.json").write_text(json.dumps(settings))
+        primary_env = os.environ.get("MWP_LIVE_PRIMARY")
+        compaction_env = os.environ.get("MWP_LIVE_COMPACTION")
+        models = [] if primary_env and compaction_env else available_models(config, repo, root)
+        if not primary_env and not models:
+            sys.exit("pi lists no available models; set MWP_LIVE_PRIMARY=provider/id")
+        primary_key = primary_env or model_key(models[0])
+        primary_provider, primary_id = parse_model_key(primary_key)
+        compaction_key = compaction_env or next((model_key(m) for m in models if m["id"].lower() != primary_id.lower()), primary_key)
+        compaction_provider, compaction_id = parse_model_key(compaction_key)
+        (config / "settings.json").write_text(json.dumps({"defaultProvider": compaction_provider, "defaultModel": compaction_id, **settings}))
+        print(f"primary {primary_key}; compaction {compaction_key}", flush=True)
         errors = root / "stderr.log"
         with errors.open("w+") as err:
             proc = subprocess.Popen(["pi", "--agent-dir", str(config), "--session-dir", str(root / "sessions"), "--mode", "rpc", "--no-mcp", "--no-skills", "--no-context-files", "--no-approve"], cwd=repo, env={**os.environ, "SNRY_MWP_BIN": str(source / "bin" / "snry-mwp")}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True)
@@ -84,7 +129,7 @@ def run():
                     if method == "notify":
                         notices.append(event.get("message", ""))
                     elif method == "select" and event.get("title", "").startswith("review:"):
-                        option = next((option for option in event["options"] if option.startswith("zai/glm-5.4")), None)
+                        option = next((option for option in event["options"] if option.startswith(primary_key)), None) or next((option for option in event["options"] if not option.startswith("Wait")), None)
                         assert option, event
                         send({"type": "extension_ui_response", "id": event["id"], "value": option})
                     elif method in ("select", "confirm", "editor", "input"):
@@ -113,7 +158,7 @@ def run():
                 return runs[0] if len(runs) == 1 else None
 
             try:
-                command("select primary", kind="set_model", params={"provider": "zai", "modelId": "glm-5.4"})
+                command("select primary", kind="set_model", params={"provider": primary_provider, "modelId": primary_id})
                 command("set reasoning", kind="set_thinking_level", params={"level": "low"})
                 if audit_only:
                     task = "i want you to check this project for obvious bugs and maybe feature suggestions. Audit only; make no changes. The intended retry delay in this fixture is 45."
@@ -171,8 +216,8 @@ def run():
                 if os.environ.get("MWP_TEST_COMPACTION") == "1":
                     command("/compact", kind="compact")
                     sessions = [json.loads(line) for path in (root / "sessions").rglob("*.jsonl") for line in path.read_text().splitlines()]
-                    assert any(e.get("type") == "compaction" and e.get("details", {}).get("modelId") == "glm-5.3-flash" for e in sessions), "No dedicated compaction entry persisted"
-                    print("PASS live manual compaction persisted Z.ai Flash attribution", flush=True)
+                    assert any(e.get("type") == "compaction" and e.get("details", {}).get("modelId") == compaction_id for e in sessions), "No dedicated compaction entry persisted"
+                    print("PASS live manual compaction persisted the dedicated compaction model attribution", flush=True)
                 command("/mwp-override In the final execution handoff, include the exact phrase OVERRIDE-APPLIED.")
                 if recovery:
                     command("/mwp-override Test of recovery: when Execute starts and its kickoff lists no recovery note, make no edits and end Execute with outcome blocked, explaining 'simulated blocker'. When a recovery note is listed, complete the task normally.")
@@ -214,7 +259,7 @@ def run():
                     if not any(e.get("customType") == "mwp-stage" for e in records):
                         continue
                     primary = [e["message"] for e in records if e.get("type") == "message" and e["message"].get("role") == "assistant"]
-                    assert primary and all(m.get("provider") == "zai" and m.get("model") == "glm-5.4" for m in primary), "Fresh stage used the default instead of the selected model"
+                    assert primary and all(m.get("provider") == primary_provider and m.get("model") == primary_id for m in primary), "Fresh stage used the default instead of the selected model"
                     levels = [e["thinkingLevel"] for e in records if e.get("type") == "thinking_level_change"]
                     assert levels[-1] == "low", levels
                 print("PASS every fresh stage retained the selected primary and thinking level, not the defaults", flush=True)
