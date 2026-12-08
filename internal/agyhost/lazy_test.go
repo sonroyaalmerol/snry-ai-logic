@@ -21,6 +21,8 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/mcp"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
@@ -301,6 +303,49 @@ func TestLazyHandlerFallsBackToCwdWhenRootsUnavailable(t *testing.T) {
 			}
 			f.expectFile(filepath.Join(f.store.RunDir(f.runID()), "cwd.txt"), f.repo)
 		})
+	}
+}
+
+func killRepoRootProbe(route func(workertest.Call) (worker.Result, error)) func(workertest.Call) (worker.Result, error) {
+	return func(call workertest.Call) (worker.Result, error) {
+		if call.Name == "git" && slices.Equal(call.Args, []string{"rev-parse", "--show-toplevel"}) {
+			return worker.Result{Code: 1, Killed: true}, nil
+		}
+		return route(call)
+	}
+}
+
+func TestLazyHandlerLogsRepoRootLookupFailure(t *testing.T) {
+	f := newFixture(t)
+	f.runner.Handler = killRepoRootProbe(f.runner.Handler)
+	l := agyhost.NewLazyHandler(f.options(f.repo), &fakeRoots{roots: []string{f.repo}})
+	text, isError := f.call(l, "mwp_start", taskJSON(startPrompt))
+	if isError || !strings.Contains(text, "MWP Research (run-") {
+		t.Fatalf("mwp_start = %q (%v)", text, isError)
+	}
+	want := fmt.Sprintf("snry-mwp: workspace: %s; using %s as the repo root\n", agyhost.RepoRootUnfinishedErr, f.repo)
+	session := filepath.Join(f.stateDir, "sessions", agyhost.SessionKey(f.repo)+".json")
+	if l.Workspace() != f.repo || f.log.String() != want || l.Host().SessionPath() != session {
+		t.Fatalf("workspace = %q log = %q session = %s, want log %q and session %s", l.Workspace(), f.log.String(), l.Host().SessionPath(), want, session)
+	}
+}
+
+func TestLazyHandlerReturnsContextErrorWhenRepoRootLookupIsCancelled(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(f.ctx)
+	defer cancel()
+	route := f.runner.Handler
+	f.runner.Handler = func(call workertest.Call) (worker.Result, error) {
+		if call.Name == "git" {
+			cancel()
+			return worker.Result{Code: 1, Killed: true}, nil
+		}
+		return route(call)
+	}
+	l := agyhost.NewLazyHandler(f.options(f.repo), &fakeRoots{roots: []string{f.repo}})
+	_, err := l.Call(ctx, "mwp_start", json.RawMessage(taskJSON(startPrompt)), nil)
+	if !errors.Is(err, context.Canceled) || l.Host() != nil {
+		t.Fatalf("err = %v host = %v", err, l.Host())
 	}
 }
 

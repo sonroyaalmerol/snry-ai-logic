@@ -113,7 +113,13 @@ func (r hookRun) loadStage(ctx context.Context, payload hookPayload) hookStage {
 		r.log(fmt.Sprintf(HookNoStateDirFmt, ErrNoStateDir))
 		return hookStage{}
 	}
-	root, _ := RepoRoot(ctx, payload.Workspace, r.deps.Runner)
+	root, err := RepoRoot(ctx, payload.Workspace, r.deps.Runner)
+	if err != nil {
+		r.log(fmt.Sprintf(RepoRootUnavailableFmt, err, payload.Workspace))
+		if root == "" {
+			root = payload.Workspace
+		}
+	}
 	path := sessionPath(r.stateDir, root)
 	st, found, err := loadSessionFile(path)
 	if err != nil {

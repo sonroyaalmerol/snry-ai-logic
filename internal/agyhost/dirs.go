@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,9 @@ const (
 
 	gitProbeTimeout = 5 * time.Second
 	gitProbeBuffer  = 4096
+
+	RepoRootUnfinishedErr  = "git rev-parse --show-toplevel did not finish"
+	RepoRootUnavailableFmt = "%v; using %s as the repo root"
 )
 
 var ErrNoStateDir = errors.New("cannot determine the agy state directory; set SNRY_MWP_AGY_DIR")
@@ -72,7 +76,7 @@ func sessionPath(stateDir, root string) string {
 	return filepath.Join(SessionsDir(stateDir), SessionKey(root)+sessionFileExt)
 }
 
-func RepoRoot(ctx context.Context, cwd string, runner worker.Runner) (string, bool) {
+func RepoRoot(ctx context.Context, cwd string, runner worker.Runner) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -83,12 +87,16 @@ func RepoRoot(ctx context.Context, cwd string, runner worker.Runner) (string, bo
 		runner = worker.ExecRunner{}
 	}
 	result, err := runner.Run(ctx, "git", []string{"rev-parse", "--show-toplevel"}, worker.RunOpts{Cwd: cwd, Timeout: gitProbeTimeout, MaxBuffer: gitProbeBuffer}, nil)
-	if err == nil && result.Code == 0 {
-		if top := strings.TrimSpace(result.Stdout); top != "" {
-			return top, true
-		}
+	if err != nil {
+		return filepath.Clean(cwd), fmt.Errorf("%s: %w", RepoRootUnfinishedErr, err)
 	}
-	return filepath.Clean(cwd), false
+	if result.Killed {
+		return filepath.Clean(cwd), errors.New(RepoRootUnfinishedErr)
+	}
+	if top := strings.TrimSpace(result.Stdout); result.Code == 0 && top != "" {
+		return top, nil
+	}
+	return filepath.Clean(cwd), nil
 }
 
 func SessionKey(root string) string {

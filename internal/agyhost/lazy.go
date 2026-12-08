@@ -129,7 +129,16 @@ func (l *LazyHandler) current(ctx context.Context) (*Handler, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	root, _ := RepoRoot(ctx, workspace, l.opts.Runner)
+	root, err := RepoRoot(ctx, workspace, l.opts.Runner)
+	if err != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		logLine(l.log, fmt.Sprintf(RepoRootUnavailableFmt, err, workspace))
+		if root == "" {
+			root = workspace
+		}
+	}
 	if h != nil && root == previous {
 		l.mu.Lock()
 		l.synced = generation

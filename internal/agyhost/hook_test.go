@@ -159,6 +159,21 @@ func TestHookPreToolUseWithoutStageAllowsQuietly(t *testing.T) {
 	}
 }
 
+func TestHookLogsRepoRootLookupFailure(t *testing.T) {
+	f := newFixture(t)
+	f.runner.Handler = killRepoRootProbe(f.runner.Handler)
+	want := hookResult{Stderr: fmt.Sprintf("snry-mwp: hook: %s; using %s as the repo root\n", agyhost.RepoRootUnfinishedErr, f.repo)}
+	for event, payload := range map[string]string{
+		"pre-tool-use":  f.preToolUse("write_to_file", map[string]any{"TargetFile": filepath.Join(f.repo, "retry.go")}),
+		"session-start": f.json(f.common("SessionStart")),
+		"stop":          f.stopPayload(nil),
+	} {
+		if got := f.hook(event, payload); got != want {
+			t.Errorf("%s: hook = %+v, want %+v", event, got, want)
+		}
+	}
+}
+
 func TestHookPreToolUseGatesByStage(t *testing.T) {
 	f := newFixture(t)
 	design, id := f.stageAt(workflow.StageDesign)
