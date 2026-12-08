@@ -123,11 +123,11 @@ const (
 )
 
 func Rank(cfg modelconfig.Router, snap Snapshot, stage string, dist map[string]float64, cands []Candidate, est Estimate) []Scored {
-	out, _ := rankCapped(cfg, snap, stage, dist, cands, est)
+	out, _, _ := rankCapped(cfg, snap, stage, dist, cands, est)
 	return out
 }
 
-func rankCapped(cfg modelconfig.Router, snap Snapshot, stage string, dist map[string]float64, cands []Candidate, est Estimate) ([]Scored, ceilingOutcome) {
+func rankCapped(cfg modelconfig.Router, snap Snapshot, stage string, dist map[string]float64, cands []Candidate, est Estimate) ([]Scored, ceilingOutcome, []string) {
 	index := nameIndex(snap)
 	items := make([]ranking, len(cands))
 	var priced []float64
@@ -152,6 +152,18 @@ func rankCapped(cfg modelconfig.Router, snap Snapshot, stage string, dist map[st
 		items[i].scored.U = items[i].scored.Q - lambda*math.Log10(math.Max(items[i].scored.C, minCost)/reference)
 	}
 
+	byUtility := func(a, b ranking) int { return cmp.Compare(b.scored.U, a.scored.U) }
+	var unscored []ranking
+	for _, it := range items {
+		if !it.scored.Known {
+			unscored = append(unscored, it)
+		}
+	}
+	slices.SortStableFunc(unscored, byUtility)
+	var unknown []string
+	for _, it := range unscored {
+		unknown = append(unknown, it.scored.Key)
+	}
 	kept := items
 	if floor := cfg.FloorFor(stage); floor > 0 && len(items) > 0 {
 		if passed := slices.DeleteFunc(slices.Clone(items), func(it ranking) bool { return it.scored.Q < floor }); len(passed) > 0 {
@@ -175,12 +187,20 @@ func rankCapped(cfg modelconfig.Router, snap Snapshot, stage string, dist map[st
 			outcome = ceilingApplied
 		}
 	}
-	slices.SortStableFunc(kept, func(a, b ranking) int { return cmp.Compare(b.scored.U, a.scored.U) })
+	slices.SortStableFunc(kept, func(a, b ranking) int {
+		if a.scored.Known != b.scored.Known {
+			if a.scored.Known {
+				return -1
+			}
+			return 1
+		}
+		return byUtility(a, b)
+	})
 	out := make([]Scored, len(kept))
 	for i, it := range kept {
 		out[i] = it.scored
 	}
-	return out, outcome
+	return out, outcome, unknown
 }
 
 func Dominated(scored []Scored) []string {

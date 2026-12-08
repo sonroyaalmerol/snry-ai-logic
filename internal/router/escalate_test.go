@@ -231,6 +231,28 @@ func TestApplyOrder(t *testing.T) {
 	if got := ApplyOrder(nil, ranked, nil); len(got) != 0 {
 		t.Fatalf("no keys = %v", got)
 	}
+	const kimi, gemini, codex, glm = "opencode-go/kimi-k2.6", "antigravity/gemini-x", "openai-codex/gpt-5.5", "zai/glm-4.7"
+	chain := []string{kimi, gemini, codex, glm}
+	for _, tc := range []struct {
+		name              string
+		unknown, excluded []string
+		drop              bool
+		want              []string
+	}{
+		{"glm regression", []string{glm}, nil, false, chain},
+		{"degraded", nil, nil, false, []string{kimi, gemini, glm, codex}},
+		{"demoted unscored", []string{codex, glm}, nil, false, []string{kimi, gemini, glm, codex}},
+		{"excluded unscored", []string{glm}, []string{glm}, false, chain[:3]},
+		{"drop", []string{glm}, nil, true, chain[:3]},
+		{"drop only unscored", []string{glm, codex, kimi, gemini}, nil, true, []string{glm, kimi, gemini, codex}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := Decision{Ranked: []Scored{{Key: kimi}, {Key: gemini}}, Unscored: tc.unknown, Excluded: tc.excluded, DropUnscored: tc.drop}
+			if got := ApplyOrder(chain, d, map[string]bool{codex: true}); !slices.Equal(got, tc.want) {
+				t.Fatalf("order = %v, want %v", got, tc.want)
+			}
+		})
+	}
 	stable := Decision{Ranked: []Scored{{Key: "a/1"}}}
 	if got := ApplyOrder(keys, stable, nil); !slices.Equal(got, []string{"a/1", "b/2", "c/3", "d/4"}) {
 		t.Fatalf("partial ranking keeps the original order for the rest: %v", got)

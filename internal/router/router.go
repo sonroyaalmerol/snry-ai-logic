@@ -21,11 +21,13 @@ const (
 )
 
 type Decision struct {
-	Excluded []string
-	Dist     map[string]float64
-	Ranked   []Scored
-	Source   string
-	Notes    []string
+	Unscored     []string
+	DropUnscored bool
+	Excluded     []string
+	Dist         map[string]float64
+	Ranked       []Scored
+	Source       string
+	Notes        []string
 }
 
 type Deps struct {
@@ -51,10 +53,11 @@ var (
 
 func Order(ctx context.Context, deps Deps, stage, prompt string, keys []string) Decision {
 	cfg := deps.Cfg
-	keys, excluded := cfg.FilterEligible(keys)
-	var notes []string
-	if len(excluded) > 0 {
-		notes = append(notes, fmt.Sprintf("router: ineligible (%s): %s", modelconfig.IneligibleProprietary, strings.Join(excluded, ", ")))
+	keys, byReason := cfg.Ineligible(keys)
+	excluded := append(byReason[modelconfig.IneligibleProprietary], byReason[modelconfig.IneligibleUnknown]...)
+	notes := modelconfig.IneligibleNotes(byReason)
+	if allowed := cfg.UnclassifiedOpenOnly(keys); len(allowed) > 0 {
+		notes = append(notes, "router: unclassified family on open-weight-only provider (allowed): "+capList(allowed, summaryEntries))
 	}
 	path := cfg.DataPath
 	if path == "" {
@@ -83,7 +86,8 @@ func Order(ctx context.Context, deps Deps, stage, prompt string, keys []string) 
 	if est.InTokens == 0 {
 		est.InTokens = defaultInTokens
 	}
-	ranked, outcome := rankCapped(cfg, snap, stage, dist, candidates(ctx, deps, keys), est)
+	cands := candidates(ctx, deps, keys)
+	ranked, outcome, unknown := rankCapped(cfg, snap, stage, dist, cands, est)
 	notes = append(notes, summary(source, ranked))
 	switch outcome {
 	case ceilingApplied:
@@ -94,7 +98,13 @@ func Order(ctx context.Context, deps Deps, stage, prompt string, keys []string) 
 	if dominated := Dominated(ranked); len(dominated) > 0 {
 		notes = append(notes, "router: Pareto-dominated: "+strings.Join(dominated, ", "))
 	}
-	return Decision{Excluded: excluded, Dist: dist, Ranked: ranked, Source: source, Notes: notes}
+	if len(unknown) > 0 {
+		notes = append(notes, "router: unscored (not in LiveBench; tried last): "+capList(unknown, summaryEntries))
+		if cfg.DropUnscored() && len(unknown) == len(cands) {
+			notes = append(notes, "router: unscored=drop ignored; no scored candidates remain")
+		}
+	}
+	return Decision{Excluded: excluded, Unscored: unknown, DropUnscored: cfg.DropUnscored(), Dist: dist, Ranked: ranked, Source: source, Notes: notes}
 }
 
 func (d Deps) now() time.Time {
@@ -112,21 +122,38 @@ func ApplyOrder(keys []string, d Decision, demote map[string]bool) []string {
 	out := make([]string, 0, len(keys))
 	added := make(map[string]bool, len(keys))
 	add := func(key string) {
-		if present[key] && !added[key] && !demote[key] {
+		if present[key] && !added[key] {
 			added[key] = true
 			out = append(out, key)
 		}
 	}
+	unknown := make(map[string]bool, len(d.Unscored))
+	for _, key := range d.Unscored {
+		unknown[key] = true
+	}
 	for _, s := range d.Ranked {
-		add(s.Key)
+		if !unknown[s.Key] && !demote[s.Key] {
+			add(s.Key)
+		}
+	}
+	for _, demoted := range []bool{false, true} {
+		for _, key := range keys {
+			if !unknown[key] && demote[key] == demoted {
+				add(key)
+			}
+		}
+	}
+	if d.DropUnscored && len(out) > 0 {
+		return out
+	}
+	for _, key := range d.Unscored {
+		if !demote[key] {
+			add(key)
+		}
 	}
 	for _, key := range keys {
-		add(key)
-	}
-	for _, key := range keys {
-		if present[key] && demote[key] && !added[key] {
-			added[key] = true
-			out = append(out, key)
+		if unknown[key] && demote[key] {
+			add(key)
 		}
 	}
 	return out
@@ -178,6 +205,14 @@ func candidates(ctx context.Context, deps Deps, keys []string) []Candidate {
 		out = append(out, cand)
 	}
 	return out
+}
+
+func capList(keys []string, n int) string {
+	list := strings.Join(keys[:min(n, len(keys))], ", ")
+	if len(keys) > n {
+		list += fmt.Sprintf(" (+%d more)", len(keys)-n)
+	}
+	return list
 }
 
 func summary(source string, ranked []Scored) string {

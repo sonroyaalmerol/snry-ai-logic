@@ -126,7 +126,7 @@ func TestRankTierCeilings(t *testing.T) {
 				cfg.MaxTier[tc.stage] = tc.cap
 			}
 			cfg.Aliases = map[string]string{"x/gpt-6": "strong", "x/kimi-k3": "allround", "x/gpt-5-mini": "cheap"}
-			ranked, outcome := rankCapped(cfg, testSnapshot(), tc.stage, map[string]float64{"coding": 1}, []Candidate{{Key: "x/gpt-6"}, {Key: "x/kimi-k3"}, {Key: "x/gpt-5-mini"}}, Estimate{})
+			ranked, outcome, _ := rankCapped(cfg, testSnapshot(), tc.stage, map[string]float64{"coding": 1}, []Candidate{{Key: "x/gpt-6"}, {Key: "x/kimi-k3"}, {Key: "x/gpt-5-mini"}}, Estimate{})
 			if ranked[0].Tier != tc.want || outcome != tc.outcome {
 				t.Fatalf("ranked = %+v, outcome = %v", ranked, outcome)
 			}

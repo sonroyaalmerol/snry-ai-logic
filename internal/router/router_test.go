@@ -133,6 +133,34 @@ func TestOrderExclusionsWithoutUsableSnapshot(t *testing.T) {
 	}
 }
 
+func TestOrderUnscored(t *testing.T) {
+	const unknown = "ollama-cloud/ergo"
+	for _, tc := range []struct {
+		name          string
+		floor         float64
+		input, ranked []string
+	}{
+		{"execute floor", 0.5, []string{unknown, "x/strong"}, []string{"x/strong"}},
+		{"high utility unknown", 0, []string{unknown, "x/weak"}, []string{"x/weak", unknown}},
+		{"only unknown", 0.5, []string{unknown}, []string{unknown}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testRouter()
+			cfg.Unscored = modelconfig.UnscoredDrop
+			cfg.Floor["execute"] = tc.floor
+			cfg.DataPath = writeSnapshot(t, testSnapshot())
+			d := Order(context.Background(), Deps{Cfg: cfg}, "execute", "", tc.input)
+			assertOrder(t, d.Ranked, tc.ranked...)
+			if !slices.Equal(d.Unscored, []string{unknown}) || !d.DropUnscored || !slices.Contains(d.Notes, "router: unscored (not in LiveBench; tried last): "+unknown) || !slices.Contains(d.Notes, "router: unclassified family on open-weight-only provider (allowed): "+unknown) || slices.Contains(d.Notes, "router: unscored=drop ignored; no scored candidates remain") != (len(tc.input) == 1) {
+				t.Fatalf("decision = %+v", d)
+			}
+			if tc.floor == 0 && d.Ranked[1].U <= d.Ranked[0].U {
+				t.Fatalf("expected higher unknown utility: %v", d.Ranked)
+			}
+		})
+	}
+}
+
 func TestOrderDegradesWithoutASnapshot(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -140,7 +168,7 @@ func TestOrderDegradesWithoutASnapshot(t *testing.T) {
 	deps := Deps{Cfg: testRouter(), Models: models, AgentDir: dir, Now: func() time.Time { return fixedNow }}
 
 	decision := Order(ctx, deps, "plan", "Explain the parser", []string{"zai/glm-5.4", "antigravity/gemini-4-carbon-medium"})
-	if decision.Ranked != nil || decision.Dist != nil || decision.Source != "" {
+	if decision.Unscored != nil || decision.DropUnscored || decision.Ranked != nil || decision.Dist != nil || decision.Source != "" {
 		t.Fatalf("a missing snapshot must leave the order alone: %+v", decision)
 	}
 	if len(decision.Notes) != 1 || !strings.HasPrefix(decision.Notes[0], "router: LiveBench snapshot missing at "+filepath.Join(dir, SnapshotName)+"; keeping the configured order") {
@@ -298,7 +326,7 @@ func TestOrderRanksCandidatesWithCostsAndQuota(t *testing.T) {
 	if want := "router: Pareto-dominated: zai/glm-5.4, opencode-go/deepseek-v4.1-flash"; decision.Notes[1] != want {
 		t.Errorf("dominated note = %q, want %q", decision.Notes[1], want)
 	}
-	if len(decision.Notes) != 2 {
+	if len(decision.Notes) != 3 || decision.Notes[2] != "router: unscored (not in LiveBench; tried last): opencode-go/deepseek-v4.1-flash" {
 		t.Errorf("notes = %q", decision.Notes)
 	}
 	if !slices.Equal(quotaCalls, []string{"antigravity/gemini-4-carbon-medium", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"}) {
