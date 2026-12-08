@@ -66,6 +66,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return describe(dir, stdout, stderr)
 	case cmdRouter:
 		return routerCommand(rest, stdout, stderr)
+	case cmdInstall:
+		return installCommand(rest, false, stdout, stderr)
+	case cmdUninstall:
+		return installCommand(rest, true, stdout, stderr)
 	}
 	return usage(stderr, fmt.Errorf(ErrUnknownCommandFmt, command))
 }

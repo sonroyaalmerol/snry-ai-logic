@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/install"
 	"github.com/sonroyaalmerol/snry-ai-logic/rpc"
 	"github.com/sonroyaalmerol/snry-ai-logic/worker"
 )
@@ -10,11 +12,13 @@ import (
 var version = rpc.Version
 
 const (
-	cmdServe    = "serve"
-	cmdScout    = "scout"
-	cmdVersion  = "version"
-	cmdDescribe = "describe"
-	cmdRouter   = "router"
+	cmdServe     = "serve"
+	cmdScout     = "scout"
+	cmdVersion   = "version"
+	cmdDescribe  = "describe"
+	cmdRouter    = "router"
+	cmdInstall   = "install"
+	cmdUninstall = "uninstall"
 
 	flagAgentDir      = "--agent-dir"
 	flagCsv           = "--csv"
@@ -23,6 +27,12 @@ const (
 	flagCategoriesURL = "--categories-url"
 	flagRelease       = "--release"
 	flagSite          = "--site"
+	flagPrefix        = "--prefix"
+	flagForce         = "--force"
+	flagDryRun        = "--dry-run"
+	flagWriteModels   = "--write-models"
+
+	defaultTarget = "pi"
 
 	routerImport  = "import"
 	routerRefresh = "refresh"
@@ -48,6 +58,10 @@ Commands:
                          Write the router's LiveBench snapshot DIR/mwp-livebench.json from a leaderboard CSV (per-task columns averaged through --categories, a category-to-tasks JSON) while keeping the prices already in the snapshot. Bad input exits 1 without writing.
   router refresh --agent-dir DIR [--site URL | --url URL [--categories-url URL]] [--release DATE]
                          Download the latest LiveBench release listed by the leaderboard page (default site: livebench.ai), or the table at --url, with its category map, then write the snapshot like import. A failed download exits 1 without writing.
+  install [target] [--prefix DIR] [--agent-dir DIR] [--force] [--dry-run] [--write-models]
+                         Copy the running binary and the pi adapter into DIR (default: ~/.local/share/snry-mwp), link the adapter into the agent directory as the snry-mwp-pi extension and copy the workflow contracts there, replacing older copies. --force replaces a link that points elsewhere, --dry-run prints the actions without writing, --write-models seeds mwp-models.json when it is absent. A conflicting link exits 1.
+  uninstall [target] [--prefix DIR] [--agent-dir DIR] [--dry-run]
+                         Remove what install recorded for target: the link, the contracts, the binary and the prefix, keeping runs/ and mwp-models.json. %s
 
 Scout params is one JSON object with the tool arguments, evaluated in the current directory:
   files   {"query": "<path fragment>"}
@@ -84,6 +98,20 @@ Scout prints the tool text and one newline to stdout. On failure it prints the r
 	ErrRouterHTTPFmt        = "download %s: %s"
 	RouterWrittenFmt        = "wrote %s: %d models, release %s\n"
 	RouterReleaseUnknown    = "unknown"
+
+	ErrInstallFlagFmt      = "unknown %s flag %q"
+	ErrInstallFlagValueFmt = "%s flag %s needs a value"
+	ErrInstallTargetsFmt   = "%s takes at most one target"
+	ErrUninstallFlagFmt    = "uninstall takes no %s"
+	ErrInstallHomeFmt      = "find the home directory: %v"
+	ErrInstallExeFmt       = "locate the snry-mwp binary: %v"
+	InstallLineFmt         = "%s %s\n"
+	InstallLinkFmt         = "%s %s -> %s\n"
+	InstallDoneFmt         = "installed snry-mwp %s for %s\n"
+	UninstallDoneFmt       = "uninstalled snry-mwp for %s\n"
+	InstallDryRunFmt       = "would install snry-mwp %s for %s\n"
+	UninstallDryRunFmt     = "would uninstall snry-mwp for %s\n"
+	InstallTargetsFmt      = "Targets: %s; the default target is %s."
 )
 
-var usageText = fmt.Sprintf(UsageFmt, worker.ScoutFilesDesc, worker.ScoutSearchDesc, worker.ScoutReadDesc)
+var usageText = fmt.Sprintf(UsageFmt, worker.ScoutFilesDesc, worker.ScoutSearchDesc, worker.ScoutReadDesc, fmt.Sprintf(InstallTargetsFmt, strings.Join(install.Names(), ", "), defaultTarget))
