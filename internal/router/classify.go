@@ -221,13 +221,7 @@ func parseClassification(cfg modelconfig.Router, prior map[string]float64, res p
 	if res.StopReason == "error" {
 		return nil, false
 	}
-	var text strings.Builder
-	for _, block := range res.Content {
-		if block.Type == "text" {
-			text.WriteString(block.Text)
-		}
-	}
-	body, ok := firstJSONobject(text.String())
+	body, ok := responseJSON(res)
 	if !ok {
 		return nil, false
 	}
@@ -273,6 +267,16 @@ func firstJSONobject(text string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func responseJSON(res ports.CompleteResponse) (string, bool) {
+	var text strings.Builder
+	for _, block := range res.Content {
+		if block.Type == "text" {
+			text.WriteString(block.Text)
+		}
+	}
+	return firstJSONobject(text.String())
 }
 
 func blend(beta float64, cls, prior map[string]float64) map[string]float64 {

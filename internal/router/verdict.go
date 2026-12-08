@@ -200,13 +200,7 @@ func parseVerdict(res ports.CompleteResponse) (Verdict, error) {
 	if res.StopReason == "error" {
 		return Verdict{}, fmt.Errorf("%w: %s", ErrBadVerdict, res.ErrorMessage)
 	}
-	var text strings.Builder
-	for _, block := range res.Content {
-		if block.Type == "text" {
-			text.WriteString(block.Text)
-		}
-	}
-	body, ok := firstJSONobject(text.String())
+	body, ok := responseJSON(res)
 	if !ok {
 		return Verdict{}, ErrBadVerdict
 	}
