@@ -114,13 +114,13 @@ func (e *compactEnv) startQuotaServer() {
 	e.endpoints = availability.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo"}
 }
 
-func (e *compactEnv) run(ctx context.Context, ev engine.Event) engine.Result {
+func (e *compactEnv) run(ctx context.Context, ev engine.CompactionEvent) engine.CompactionResult {
 	e.t.Helper()
 	return engine.BeforeCompact(ctx, e.fake, e.doer, e.endpoints, e.models, ev)
 }
 
-func manual() engine.Event {
-	return engine.Event{Reason: "manual"}
+func manual() engine.CompactionEvent {
+	return engine.CompactionEvent{Reason: "manual"}
 }
 
 func (e *compactEnv) setPrimary(id string) {
@@ -150,7 +150,7 @@ func (e *compactEnv) replacement() *availability.Replacement {
 	return saved
 }
 
-func expectCancelled(t *testing.T, res engine.Result, reason string) {
+func expectCancelled(t *testing.T, res engine.CompactionResult, reason string) {
 	t.Helper()
 	if !res.Cancel {
 		t.Fatalf("result = %+v, want cancel (%s)", res, reason)
@@ -199,7 +199,7 @@ func TestGuardrails_CompactionFailClosed(t *testing.T) {
 	ctx := context.Background()
 
 	for _, reason := range []string{"overflow", "threshold"} {
-		if res := e.run(ctx, engine.Event{Reason: reason}); !res.Cancel {
+		if res := e.run(ctx, engine.CompactionEvent{Reason: reason}); !res.Cancel {
 			t.Fatalf("reason %q inside a stage session: result = %+v, want cancel", reason, res)
 		}
 	}
@@ -267,7 +267,7 @@ func TestBeforeCompactRequestAndSummary(t *testing.T) {
 		},
 		Usage: json.RawMessage(`{"inputTokens":12,"outputTokens":34}`),
 	}
-	ev := engine.Event{
+	ev := engine.CompactionEvent{
 		Reason:             "manual",
 		CustomInstructions: "Keep the retry decision",
 		PreviousSummary:    "Earlier: audited retry.go",
@@ -329,7 +329,7 @@ func TestBeforeCompactDefaultFocusAndPaths(t *testing.T) {
 	e.setPrimary(alternateID)
 	e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: " Summary "}}}
 
-	res := e.run(context.Background(), engine.Event{Reason: "manual", Transcript: "T"})
+	res := e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T"})
 	if res.Cancel || res.Summary != "Summary" {
 		t.Fatalf("result = %+v, want a bare summary without a paths section", res)
 	}
@@ -338,7 +338,7 @@ func TestBeforeCompactDefaultFocusAndPaths(t *testing.T) {
 		t.Fatalf("message content = %q, want %q", got, wantContent)
 	}
 
-	res = e.run(context.Background(), engine.Event{Reason: "manual", Transcript: "T", ModifiedPaths: []string{}})
+	res = e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T", ModifiedPaths: []string{}})
 	if res.Cancel || res.Summary != "Summary" {
 		t.Fatalf("empty modified paths: result = %+v", res)
 	}
@@ -347,23 +347,23 @@ func TestBeforeCompactDefaultFocusAndPaths(t *testing.T) {
 	for i := range 60 {
 		paths = append(paths, fmt.Sprintf("pkg/file-%02d.go", i))
 	}
-	res = e.run(context.Background(), engine.Event{Reason: "manual", Transcript: "T", ModifiedPaths: paths})
+	res = e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T", ModifiedPaths: paths})
 	if want := "Summary" + "\n\nModified paths tracked by Pi: " + strings.Join(paths, ", "); res.Cancel || res.Summary != want {
 		t.Fatalf("sixty paths: summary = %q, want %q", res.Summary, want)
 	}
 
 	shuffled := append(slices.Clone(paths[10:]), paths[:10]...)
-	res = e.run(context.Background(), engine.Event{Reason: "manual", Transcript: "T", ModifiedPaths: shuffled})
+	res = e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T", ModifiedPaths: shuffled})
 	if want := "Summary" + "\n\nModified paths tracked by Pi: " + strings.Join(paths, ", "); res.Cancel || res.Summary != want {
 		t.Fatalf("paths must be sorted before the cap: summary = %q, want %q", res.Summary, want)
 	}
 
-	res = e.run(context.Background(), engine.Event{Reason: "manual", Transcript: "T", ModifiedPaths: append(slices.Clone(paths), "pkg/file-60.go")})
+	res = e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T", ModifiedPaths: append(slices.Clone(paths), "pkg/file-60.go")})
 	if want := "Summary" + "\n\nModified paths tracked by Pi: " + strings.Join(paths, ", ") + " (and 1 more)"; res.Cancel || res.Summary != want {
 		t.Fatalf("sixty-one paths: summary = %q, want %q", res.Summary, want)
 	}
 
-	res = e.run(context.Background(), engine.Event{Reason: "manual", Transcript: "T", ModifiedPaths: append(slices.Clone(paths), "pkg/file-60.go", "pkg/file-61.go", "pkg/file-62.go", "pkg/file-63.go", "pkg/file-64.go")})
+	res = e.run(context.Background(), engine.CompactionEvent{Reason: "manual", Transcript: "T", ModifiedPaths: append(slices.Clone(paths), "pkg/file-60.go", "pkg/file-61.go", "pkg/file-62.go", "pkg/file-63.go", "pkg/file-64.go")})
 	if want := "Summary" + "\n\nModified paths tracked by Pi: " + strings.Join(paths, ", ") + " (and 5 more)"; res.Cancel || res.Summary != want {
 		t.Fatalf("sixty-five paths: summary = %q, want %q", res.Summary, want)
 	}
@@ -374,7 +374,7 @@ func TestBeforeCompactOutsideStageSession(t *testing.T) {
 	e.setPrimary(alternateID)
 	e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: " Summary "}}}
 	for _, reason := range []string{"overflow", "threshold", "auto", "manual"} {
-		if res := e.run(context.Background(), engine.Event{Reason: reason}); res.Cancel || res.Summary != "Summary" {
+		if res := e.run(context.Background(), engine.CompactionEvent{Reason: reason}); res.Cancel || res.Summary != "Summary" {
 			t.Fatalf("reason %q without a stage marker: result = %+v, want a summary", reason, res)
 		}
 	}
@@ -383,7 +383,7 @@ func TestBeforeCompactOutsideStageSession(t *testing.T) {
 	}
 
 	e.fake.AppendEntry(workflow.MarkerType, map[string]any{"id": "run-abc123", "stage": 3})
-	if res := e.run(context.Background(), engine.Event{Reason: "manual"}); res.Cancel || res.Summary != "Summary" {
+	if res := e.run(context.Background(), engine.CompactionEvent{Reason: "manual"}); res.Cancel || res.Summary != "Summary" {
 		t.Fatalf("manual compaction inside a stage session: result = %+v, want a summary", res)
 	}
 }

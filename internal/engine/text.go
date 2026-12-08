@@ -105,11 +105,11 @@ const (
 	ModifiedPathsFmt = "\n\nModified paths tracked by Pi: %s"
 	MorePathsFmt     = " (and %d more)"
 
-	Reasoning      = "low"
-	CacheRetention = "none"
-	StopReasonStop = "stop"
-	RoleUser       = "user"
-	BlockTypeText  = "text"
+	CompactionReasoning      = "low"
+	CompactionCacheRetention = "none"
+	CompactionStopReason     = "stop"
+	CompactionRoleUser       = "user"
+	CompactionBlockTypeText  = "text"
 )
 
 func subject(models modelconfig.Compaction) string {

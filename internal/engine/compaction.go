@@ -14,11 +14,11 @@ import (
 )
 
 const (
-	MaxModifiedPaths = 60
-	MaxTokens        = 6144
+	CompactionMaxModifiedPaths = 60
+	CompactionMaxTokens        = 6144
 )
 
-type Event struct {
+type CompactionEvent struct {
 	Reason             string   `json:"reason"`
 	CustomInstructions string   `json:"customInstructions"`
 	PreviousSummary    string   `json:"previousSummary"`
@@ -26,7 +26,7 @@ type Event struct {
 	ModifiedPaths      []string `json:"modifiedPaths"`
 }
 
-type Result struct {
+type CompactionResult struct {
 	Cancel   bool            `json:"cancel"`
 	Summary  string          `json:"summary,omitempty"`
 	ModelID  string          `json:"modelId,omitempty"`
@@ -50,9 +50,9 @@ func inStageSession(host ports.Host) bool {
 	return len(host.Session().CustomEntries(workflow.MarkerType)) > 0
 }
 
-func BeforeCompact(ctx context.Context, host ports.Host, doer availability.Doer, endpoints availability.Endpoints, models modelconfig.Compaction, ev Event) Result {
+func BeforeCompact(ctx context.Context, host ports.Host, doer availability.Doer, endpoints availability.Endpoints, models modelconfig.Compaction, ev CompactionEvent) CompactionResult {
 	if ev.Reason != ReasonManual && inStageSession(host) {
-		return Result{Cancel: true}
+		return CompactionResult{Cancel: true}
 	}
 	if ctx.Err() != nil {
 		return cancelResult(ctx, host, ReasonAborted)
@@ -69,57 +69,57 @@ func BeforeCompact(ctx context.Context, host ports.Host, doer availability.Doer,
 	return result
 }
 
-func cancelResult(ctx context.Context, host ports.Host, reason string) Result {
+func cancelResult(ctx context.Context, host ports.Host, reason string) CompactionResult {
 	if ctx.Err() == nil {
 		host.UI().Notify(ports.LevelWarning, CancelledText(reason))
 	}
-	return Result{Cancel: true}
+	return CompactionResult{Cancel: true}
 }
 
-func summarize(ctx context.Context, host ports.Host, doer availability.Doer, endpoints availability.Endpoints, models modelconfig.Compaction, ev Event) (Result, error) {
+func summarize(ctx context.Context, host ports.Host, doer availability.Doer, endpoints availability.Endpoints, models modelconfig.Compaction, ev CompactionEvent) (CompactionResult, error) {
 	current := host.Models().Current()
 	candidates := candidates(host.Models(), doer, endpoints, models, current)
 	selected, err := availability.ResolveModel(ctx, host, availability.RoleCompaction, models.Original, candidates, false)
 	if err != nil {
-		return Result{}, err
+		return CompactionResult{}, err
 	}
 	if selected == "" {
-		return Result{}, cancelled(NoEligibleText(models))
+		return CompactionResult{}, cancelled(NoEligibleText(models))
 	}
 	provider, id, _ := strings.Cut(selected, "/")
 	if current != nil && strings.ToLower(current.ID) == strings.ToLower(id) {
-		return Result{}, cancelled(ReasonAlsoPrimary)
+		return CompactionResult{}, cancelled(ReasonAlsoPrimary)
 	}
 	model, ok := host.Models().Find(provider, id)
 	if !ok {
-		return Result{}, cancelled(ReasonNotRegistered)
+		return CompactionResult{}, cancelled(ReasonNotRegistered)
 	}
 
 	response, err := host.Models().Complete(ctx, request(host, model, ev))
 	if err != nil {
 		if ctx.Err() == nil && availability.AvailabilityFailure(err.Error()) {
 			if _, chooseErr := availability.ChooseReplacement(ctx, host, availability.RoleCompaction, models.Original, selected, candidates, availability.FailureLabel(err.Error()), true); chooseErr != nil {
-				return Result{}, chooseErr
+				return CompactionResult{}, chooseErr
 			}
 		}
-		return Result{}, err
+		return CompactionResult{}, err
 	}
 	if ctx.Err() != nil {
-		return Result{}, cancelled(ReasonAborted)
+		return CompactionResult{}, cancelled(ReasonAborted)
 	}
-	if response.StopReason != StopReasonStop {
+	if response.StopReason != CompactionStopReason {
 		if availability.AvailabilityFailure(response.ErrorMessage) {
 			if _, chooseErr := availability.ChooseReplacement(ctx, host, availability.RoleCompaction, models.Original, selected, candidates, availability.FailureLabel(response.ErrorMessage), true); chooseErr != nil {
-				return Result{}, chooseErr
+				return CompactionResult{}, chooseErr
 			}
 		}
-		return Result{}, cancelled(NotCompletedText(models, response.StopReason))
+		return CompactionResult{}, cancelled(NotCompletedText(models, response.StopReason))
 	}
 	summary := strings.TrimSpace(textContent(response.Content))
 	if summary == "" {
-		return Result{}, cancelled(EmptySummaryText(models))
+		return CompactionResult{}, cancelled(EmptySummaryText(models))
 	}
-	return Result{Summary: summary + modifiedPaths(ev.ModifiedPaths), ModelID: id, Provider: provider, Usage: response.Usage}, nil
+	return CompactionResult{Summary: summary + modifiedPaths(ev.ModifiedPaths), ModelID: id, Provider: provider, Usage: response.Usage}, nil
 }
 
 func candidates(models ports.Models, doer availability.Doer, endpoints availability.Endpoints, cfg modelconfig.Compaction, current *ports.Current) []availability.Candidate {
@@ -139,14 +139,14 @@ func candidates(models ports.Models, doer availability.Doer, endpoints availabil
 	return candidates
 }
 
-func request(host ports.Host, model ports.ModelRef, ev Event) ports.CompleteRequest {
+func request(host ports.Host, model ports.ModelRef, ev CompactionEvent) ports.CompleteRequest {
 	return ports.CompleteRequest{
 		Model:          model,
 		SystemPrompt:   SystemPrompt,
-		Messages:       []ports.Message{{Role: RoleUser, Content: UserContent(ev.CustomInstructions, ev.PreviousSummary, ev.Transcript), Timestamp: host.Env().Now().UnixMilli()}},
-		MaxTokens:      MaxTokens,
-		Reasoning:      Reasoning,
-		CacheRetention: CacheRetention,
+		Messages:       []ports.Message{{Role: CompactionRoleUser, Content: UserContent(ev.CustomInstructions, ev.PreviousSummary, ev.Transcript), Timestamp: host.Env().Now().UnixMilli()}},
+		MaxTokens:      CompactionMaxTokens,
+		Reasoning:      CompactionReasoning,
+		CacheRetention: CompactionCacheRetention,
 		SessionID:      host.Env().NewID(),
 	}
 }
@@ -154,7 +154,7 @@ func request(host ports.Host, model ports.ModelRef, ev Event) ports.CompleteRequ
 func textContent(blocks []ports.ContentBlock) string {
 	var texts []string
 	for _, block := range blocks {
-		if block.Type == BlockTypeText {
+		if block.Type == CompactionBlockTypeText {
 			texts = append(texts, block.Text)
 		}
 	}
@@ -168,17 +168,12 @@ func modifiedPaths(paths []string) string {
 	}
 	shown := modified
 	suffix := ""
-	if len(modified) > MaxModifiedPaths {
-		shown = modified[:MaxModifiedPaths]
-		suffix = MorePathsText(len(modified) - MaxModifiedPaths)
+	if len(modified) > CompactionMaxModifiedPaths {
+		shown = modified[:CompactionMaxModifiedPaths]
+		suffix = MorePathsText(len(modified) - CompactionMaxModifiedPaths)
 	}
 	return ModifiedPathsText(strings.Join(shown, ", ")) + suffix
 }
-
-type (
-	CompactionEvent  = Event
-	CompactionResult = Result
-)
 
 func (e *Engine) OnBeforeCompact(ctx context.Context, ev CompactionEvent) CompactionResult {
 	return BeforeCompact(ctx, e.host, e.doer, e.cfg.Endpoints, e.cfg.Models.Compaction, ev)

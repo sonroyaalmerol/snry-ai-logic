@@ -85,7 +85,7 @@ func TestOnBeforeCompactOutsideStage(t *testing.T) {
 	e.fake.CompleteFn = func(_ context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {
 		return ports.CompleteResponse{StopReason: "error", ErrorMessage: "429 quota"}, nil
 	}
-	res := e.engine.OnBeforeCompact(e.ctx, engine.Event{Reason: "overflow"})
+	res := e.engine.OnBeforeCompact(e.ctx, engine.CompactionEvent{Reason: "overflow"})
 	if !res.Cancel {
 		t.Fatalf("a failed dedicated summary must cancel: %+v", res)
 	}

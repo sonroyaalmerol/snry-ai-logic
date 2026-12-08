@@ -60,7 +60,7 @@ type EventAgentSettledParams struct {
 
 type EventBeforeCompactParams struct {
 	Ctx string `json:"ctx"`
-	engine.Event
+	engine.CompactionEvent
 }
 
 type ToolExecuteParams struct {
@@ -257,7 +257,7 @@ func (s *Server) scoped(ctx context.Context, method string, params json.RawMessa
 		if err := decode(params, &p); err != nil {
 			return nil, err
 		}
-		return current.OnBeforeCompact(ctx, p.Event), nil
+		return current.OnBeforeCompact(ctx, p.CompactionEvent), nil
 	case MethodToolExecute:
 		var p ToolExecuteParams
 		if err := decode(params, &p); err != nil {
