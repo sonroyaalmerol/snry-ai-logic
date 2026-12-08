@@ -21,10 +21,11 @@ const (
 )
 
 type Decision struct {
-	Dist   map[string]float64
-	Ranked []Scored
-	Source string
-	Notes  []string
+	Excluded []string
+	Dist     map[string]float64
+	Ranked   []Scored
+	Source   string
+	Notes    []string
 }
 
 type Deps struct {
@@ -50,6 +51,11 @@ var (
 
 func Order(ctx context.Context, deps Deps, stage, prompt string, keys []string) Decision {
 	cfg := deps.Cfg
+	keys, excluded := cfg.FilterEligible(keys)
+	var notes []string
+	if len(excluded) > 0 {
+		notes = append(notes, fmt.Sprintf("router: ineligible (%s): %s", modelconfig.IneligibleProprietary, strings.Join(excluded, ", ")))
+	}
 	path := cfg.DataPath
 	if path == "" {
 		path = SnapshotPath(deps.AgentDir)
@@ -57,11 +63,10 @@ func Order(ctx context.Context, deps Deps, stage, prompt string, keys []string) 
 	snap, err := loadSnapshot(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return Decision{Notes: []string{fmt.Sprintf("router: LiveBench snapshot missing at %s; keeping the configured order", path)}}
+			return Decision{Excluded: excluded, Notes: append(notes, fmt.Sprintf("router: LiveBench snapshot missing at %s; keeping the configured order", path))}
 		}
-		return Decision{Notes: []string{fmt.Sprintf("router: LiveBench snapshot at %s is unusable: %v; keeping the configured order", path, err)}}
+		return Decision{Excluded: excluded, Notes: append(notes, fmt.Sprintf("router: LiveBench snapshot at %s is unusable: %v; keeping the configured order", path, err))}
 	}
-	var notes []string
 	if days := staleDays(cfg); snap.Stale(deps.now(), days) {
 		if snap.Fetched.IsZero() {
 			notes = append(notes, fmt.Sprintf("router: LiveBench snapshot has no fetched date; refresh it (stale after %d days)", days))
@@ -78,12 +83,18 @@ func Order(ctx context.Context, deps Deps, stage, prompt string, keys []string) 
 	if est.InTokens == 0 {
 		est.InTokens = defaultInTokens
 	}
-	ranked := Rank(cfg, snap, stage, dist, candidates(ctx, deps, keys), est)
+	ranked, outcome := rankCapped(cfg, snap, stage, dist, candidates(ctx, deps, keys), est)
 	notes = append(notes, summary(source, ranked))
+	switch outcome {
+	case ceilingApplied:
+		notes = append(notes, fmt.Sprintf("router: tier ceiling %s for %s; above-ceiling models kept as fallbacks", cfg.MaxTierFor(stage), stage))
+	case ceilingYielded:
+		notes = append(notes, fmt.Sprintf("router: no candidate within tier %s meets the floor; allowing higher tiers", cfg.MaxTierFor(stage)))
+	}
 	if dominated := Dominated(ranked); len(dominated) > 0 {
 		notes = append(notes, "router: Pareto-dominated: "+strings.Join(dominated, ", "))
 	}
-	return Decision{Dist: dist, Ranked: ranked, Source: source, Notes: notes}
+	return Decision{Excluded: excluded, Dist: dist, Ranked: ranked, Source: source, Notes: notes}
 }
 
 func (d Deps) now() time.Time {
@@ -96,7 +107,7 @@ func (d Deps) now() time.Time {
 func ApplyOrder(keys []string, d Decision, demote map[string]bool) []string {
 	present := make(map[string]bool, len(keys))
 	for _, key := range keys {
-		present[key] = true
+		present[key] = !slices.Contains(d.Excluded, key)
 	}
 	out := make([]string, 0, len(keys))
 	added := make(map[string]bool, len(keys))
@@ -113,7 +124,7 @@ func ApplyOrder(keys []string, d Decision, demote map[string]bool) []string {
 		add(key)
 	}
 	for _, key := range keys {
-		if demote[key] && !added[key] {
+		if present[key] && demote[key] && !added[key] {
 			added[key] = true
 			out = append(out, key)
 		}
@@ -176,7 +187,7 @@ func summary(source string, ranked []Scored) string {
 	top := ranked[:min(len(ranked), summaryEntries)]
 	parts := make([]string, 0, len(top))
 	for _, s := range top {
-		parts = append(parts, fmt.Sprintf("%s U=%.2f", s.Key, s.U))
+		parts = append(parts, fmt.Sprintf("%s U=%.2f [%s]", s.Key, s.U, s.Tier))
 	}
 	return fmt.Sprintf("router[%s]: %s", source, strings.Join(parts, " | "))
 }

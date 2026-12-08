@@ -39,6 +39,100 @@ func keys(ranked []Scored) []string {
 	return out
 }
 
+func TestOrderLoggedTierRegression(t *testing.T) {
+	input := []string{
+		"openai-codex/gpt-6.2-astra", "openai-codex/gpt-6-astra", "openai-codex/gpt-6.2-sol",
+		"opencode-go/minimax-m4", "opencode-go/qwen4-max", "ollama-cloud/kimi-k3.1-pro",
+		"opencode-go/glm-5.4", "opencode-go/grok-4.7", "opencode-go/kimi-k3.1-pro", "zai/glm-5.4",
+		"opencode-go/gemini-4-argon",
+	}
+	for _, tc := range []struct {
+		stage       string
+		weak, retry bool
+		want        modelconfig.Tier
+		note        string
+	}{
+		{"execute", false, false, modelconfig.TierStandard, "tier ceiling standard for execute"},
+		{"review", false, false, modelconfig.TierFrontier, ""},
+		{"execute", true, false, modelconfig.TierFrontier, "allowing higher tiers"},
+		{"execute", false, true, modelconfig.TierFrontier, ""},
+	} {
+		t.Run(tc.stage+tc.note, func(t *testing.T) {
+			cfg := testRouter()
+			snap := testSnapshot()
+			snap.Fetched = fixedNow
+			for i, key := range input {
+				score := 82.0
+				if tc.weak {
+					score = 52
+				}
+				if cfg.Traits(key).Tier == modelconfig.TierFrontier {
+					score = 90 - float64(i)*0.1
+				}
+				snap.Models[ModelName(cfg, key)] = uniform(score)
+			}
+			cfg.DataPath = writeSnapshot(t, snap)
+			if tc.retry {
+				esc := NewEscalator()
+				esc.Record("task", "opencode-go/kimi-k3.1-pro")
+				cfg, _, _ = esc.Prepare(cfg, "task", tc.stage, input)
+				if cfg.MaxTierFor(tc.stage) != modelconfig.TierFrontier {
+					t.Fatal("retry did not lift ceiling")
+				}
+			}
+			d := Order(context.Background(), Deps{Cfg: cfg, Now: func() time.Time { return fixedNow }}, tc.stage, "implement", input)
+			order := ApplyOrder(input, d, nil)
+			if len(order) == 0 || cfg.Traits(order[0]).Tier != tc.want {
+				t.Fatalf("order = %v", order)
+			}
+			if tc.want == modelconfig.TierFrontier && order[0] != input[0] {
+				t.Fatalf("astra should win: %v", order)
+			}
+			if tc.want == modelconfig.TierStandard {
+				frontier := false
+				for _, key := range order {
+					if cfg.Traits(key).Tier == modelconfig.TierFrontier {
+						frontier = true
+					} else if frontier {
+						t.Fatalf("standard after frontier: %v", order)
+					}
+				}
+			}
+			for _, key := range []string{"opencode-go/grok-4.7", "opencode-go/gemini-4-argon"} {
+				if slices.Contains(order, key) || !slices.Contains(d.Excluded, key) || !strings.Contains(strings.Join(d.Notes, "\n"), key) {
+					t.Fatalf("exclusion missing: %+v", d)
+				}
+			}
+			if !strings.Contains(strings.Join(d.Notes, "\n"), tc.note) {
+				t.Fatalf("notes = %v", d.Notes)
+			}
+		})
+	}
+}
+
+func TestOrderExclusionsWithoutUsableSnapshot(t *testing.T) {
+	for _, broken := range []bool{false, true} {
+		cfg := testRouter()
+		cfg.DataPath = filepath.Join(t.TempDir(), "snapshot.json")
+		if broken {
+			if err := os.WriteFile(cfg.DataPath, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		input := []string{"opencode-go/grok-4.7", "opencode-go/kimi-k3"}
+		d := Order(context.Background(), Deps{Cfg: cfg}, "execute", "", input)
+		if !slices.Equal(d.Excluded, input[:1]) || len(d.Notes) != 2 || !strings.Contains(d.Notes[0], modelconfig.IneligibleProprietary) {
+			t.Fatalf("decision = %+v", d)
+		}
+		for _, demote := range []map[string]bool{nil, {input[0]: true}} {
+			d.Ranked = []Scored{{Key: input[0]}}
+			if got := ApplyOrder(input, d, demote); !slices.Equal(got, input[1:]) {
+				t.Fatalf("excluded key returned: %v", got)
+			}
+		}
+	}
+}
+
 func TestOrderDegradesWithoutASnapshot(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -113,7 +207,7 @@ func TestOrderStaleSnapshotAddsANote(t *testing.T) {
 					stale = append(stale, note)
 				}
 			}
-			if len(summaries) != 1 || !strings.HasPrefix(summaries[0], "router[classifier]: prov/strong U=1.00 | prov/cheap U=0.50") {
+			if len(summaries) != 1 || !strings.HasPrefix(summaries[0], "router[classifier]: prov/strong U=1.00 [standard] | prov/cheap U=0.50 [standard]") {
 				t.Fatalf("summaries = %q, want exactly one ranking summary: %q", summaries, decision.Notes)
 			}
 			if !tc.stale {
@@ -187,10 +281,10 @@ func TestOrderRanksCandidatesWithCostsAndQuota(t *testing.T) {
 	reference := (0.0105 + 0.0185) / 2
 	zaiCost := (float64(len(prompt)/4)*10 + 1500*40) / 1e6 * 1.05
 	want := []Scored{
-		{"antigravity/gemini-4-carbon-medium", 1, 0.0185, 1 - 0.15*math.Log10(0.0185/reference), true},
-		{"zai/glm-5.4", 1, zaiCost, 1 - 0.15*math.Log10(zaiCost/reference), true},
-		{"ollama-cloud/kimi-k2.7-code", 0.5, 0.0025, 0.5 - 0.15*math.Log10(0.0025/reference), true},
-		{"opencode-go/deepseek-v4.1-flash", 0.45, 0.0105, 0.45 - 0.15*math.Log10(0.0105/reference), false},
+		{"antigravity/gemini-4-carbon-medium", 1, 0.0185, 1 - 0.15*math.Log10(0.0185/reference), true, modelconfig.TierFrontier},
+		{"zai/glm-5.4", 1, zaiCost, 1 - 0.15*math.Log10(zaiCost/reference), true, modelconfig.TierStandard},
+		{"ollama-cloud/kimi-k2.7-code", 0.5, 0.0025, 0.5 - 0.15*math.Log10(0.0025/reference), true, modelconfig.TierStandard},
+		{"opencode-go/deepseek-v4.1-flash", 0.45, 0.0105, 0.45 - 0.15*math.Log10(0.0105/reference), false, modelconfig.TierLight},
 	}
 	for i, w := range want {
 		got := decision.Ranked[i]
@@ -198,7 +292,7 @@ func TestOrderRanksCandidatesWithCostsAndQuota(t *testing.T) {
 			t.Errorf("ranked[%d] = %+v, want %+v", i, got, w)
 		}
 	}
-	if want := "router[classifier]: antigravity/gemini-4-carbon-medium U=0.98 | zai/glm-5.4 U=0.90 | ollama-cloud/kimi-k2.7-code U=0.61"; decision.Notes[0] != want {
+	if want := "router[classifier]: antigravity/gemini-4-carbon-medium U=0.98 [frontier] | zai/glm-5.4 U=0.90 [standard] | ollama-cloud/kimi-k2.7-code U=0.61 [standard]"; decision.Notes[0] != want {
 		t.Errorf("summary = %q, want %q", decision.Notes[0], want)
 	}
 	if want := "router: Pareto-dominated: zai/glm-5.4, opencode-go/deepseek-v4.1-flash"; decision.Notes[1] != want {
@@ -265,7 +359,7 @@ func TestOrderUsesTheDefaultPathAndClassifier(t *testing.T) {
 	}
 	deps := Deps{Cfg: testRouter(), Models: newScripted(`{"c":"coding","p":1}`), AgentDir: dir, Now: func() time.Time { return fixedNow }}
 	decision := Order(ctx, deps, "research", "Map the architecture", []string{"prov/strong", "prov/cheap"})
-	if decision.Source != SourceClassifier || len(decision.Ranked) != 2 || decision.Notes[0] != "router[classifier]: prov/strong U=1.00 | prov/cheap U=0.50" {
+	if decision.Source != SourceClassifier || len(decision.Ranked) != 2 || decision.Notes[0] != "router[classifier]: prov/strong U=1.00 [standard] | prov/cheap U=0.50 [standard]" {
 		t.Fatalf("decision = %+v", decision)
 	}
 	if _, cached := defaultClassifier.lookup(cacheKey(deps.Cfg, "research", "Map the architecture")); !cached {

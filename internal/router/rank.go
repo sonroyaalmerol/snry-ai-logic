@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"maps"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -41,6 +42,7 @@ type Scored struct {
 	C     float64
 	U     float64
 	Known bool
+	Tier  modelconfig.Tier
 }
 
 type ranking struct {
@@ -59,13 +61,81 @@ func ModelName(cfg modelconfig.Router, key string) string {
 	return key
 }
 
+var dateSuffix = regexp.MustCompile(`-(\d{8}|\d{4}-\d{2}-\d{2})$`)
+var releaseSuffix = regexp.MustCompile(`-(latest|preview|highspeed)$`)
+
+func nameIndex(snap Snapshot) map[string]string {
+	index := make(map[string]string, len(snap.Models))
+	for _, name := range slices.Sorted(maps.Keys(snap.Models)) {
+		lower := strings.ToLower(name)
+		if _, exists := index[lower]; !exists {
+			index[lower] = name
+		}
+	}
+	return index
+}
+
+func ResolveName(cfg modelconfig.Router, snap Snapshot, key string) (string, bool) {
+	return resolveName(cfg, snap, key, nameIndex(snap))
+}
+
+func resolveName(cfg modelconfig.Router, snap Snapshot, key string, index map[string]string) (string, bool) {
+	names := []string{}
+	if alias := cfg.Aliases[key]; alias != "" {
+		names = append(names, alias)
+	}
+	id := key
+	if _, rest, ok := strings.Cut(key, "/"); ok {
+		id = rest
+	}
+	names = append(names, id, key[strings.LastIndex(key, "/")+1:])
+	for _, name := range names {
+		if _, ok := snap.Models[name]; ok {
+			return name, true
+		}
+	}
+	for _, name := range names {
+		if found, ok := index[strings.ToLower(name)]; ok {
+			return found, true
+		}
+	}
+	for _, strip := range []func(string) string{
+		func(s string) string { name, _, _ := strings.Cut(s, ":"); return name },
+		func(s string) string { return dateSuffix.ReplaceAllString(s, "") },
+		func(s string) string { return releaseSuffix.ReplaceAllString(s, "") },
+	} {
+		for i, name := range names {
+			names[i] = strip(strings.ToLower(name))
+			if found, ok := index[names[i]]; ok {
+				return found, true
+			}
+		}
+	}
+	return ModelName(cfg, key), false
+}
+
+type ceilingOutcome int
+
+const (
+	ceilingNone ceilingOutcome = iota
+	ceilingApplied
+	ceilingYielded
+)
+
 func Rank(cfg modelconfig.Router, snap Snapshot, stage string, dist map[string]float64, cands []Candidate, est Estimate) []Scored {
+	out, _ := rankCapped(cfg, snap, stage, dist, cands, est)
+	return out
+}
+
+func rankCapped(cfg modelconfig.Router, snap Snapshot, stage string, dist map[string]float64, cands []Candidate, est Estimate) ([]Scored, ceilingOutcome) {
+	index := nameIndex(snap)
 	items := make([]ranking, len(cands))
 	var priced []float64
 	for i, cand := range cands {
-		q, known := quality(cfg, snap, cand.Key, dist)
+		name, _ := resolveName(cfg, snap, cand.Key, index)
+		q, known := quality(cfg, snap, cand.Key, name, dist)
 		c, ok := cost(cfg, snap, cand, est)
-		items[i] = ranking{scored: Scored{Key: cand.Key, Q: q, C: c, Known: known}, priced: ok, window: cand.Info.ContextWindow}
+		items[i] = ranking{scored: Scored{Key: cand.Key, Q: q, C: c, Known: known, Tier: cfg.Traits(cand.Key).Tier}, priced: ok, window: cand.Info.ContextWindow}
 		if ok {
 			priced = append(priced, c)
 		}
@@ -95,12 +165,22 @@ func Rank(cfg modelconfig.Router, snap Snapshot, stage string, dist map[string]f
 			kept = fitted
 		}
 	}
+	outcome := ceilingNone
+	if ceiling := cfg.MaxTierFor(stage); ceiling < modelconfig.TierFrontier {
+		under := slices.DeleteFunc(slices.Clone(kept), func(it ranking) bool { return it.scored.Tier > ceiling })
+		if len(under) == 0 {
+			outcome = ceilingYielded
+		} else if len(under) < len(kept) {
+			kept = under
+			outcome = ceilingApplied
+		}
+	}
 	slices.SortStableFunc(kept, func(a, b ranking) int { return cmp.Compare(b.scored.U, a.scored.U) })
 	out := make([]Scored, len(kept))
 	for i, it := range kept {
 		out[i] = it.scored
 	}
-	return out
+	return out, outcome
 }
 
 func Dominated(scored []Scored) []string {
@@ -129,8 +209,7 @@ func bestQuality(items []ranking) ranking {
 	return items[best]
 }
 
-func quality(cfg modelconfig.Router, snap Snapshot, key string, dist map[string]float64) (float64, bool) {
-	name := ModelName(cfg, key)
+func quality(cfg modelconfig.Router, snap Snapshot, key, name string, dist map[string]float64) (float64, bool) {
 	total, mass := 0.0, 0.0
 	known := false
 	for _, label := range slices.Sorted(maps.Keys(dist)) {

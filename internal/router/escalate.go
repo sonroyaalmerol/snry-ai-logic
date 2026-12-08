@@ -41,6 +41,11 @@ func (e *Escalator) Prepare(cfg modelconfig.Router, key, stage string, keys []st
 		out.Floor = map[string]float64{}
 	}
 	out.Floor[stage] = math.Min(retryFloorCap, cfg.FloorFor(stage)+cfg.RetryStep()*float64(len(used)))
+	out.MaxTier = maps.Clone(cfg.MaxTier)
+	if out.MaxTier == nil {
+		out.MaxTier = map[string]string{}
+	}
+	out.MaxTier[stage] = min(modelconfig.TierFrontier, cfg.MaxTierFor(stage)+modelconfig.Tier(len(used))).String()
 	exclude := map[string]bool{}
 	for _, model := range used {
 		if slices.Contains(keys, model) {

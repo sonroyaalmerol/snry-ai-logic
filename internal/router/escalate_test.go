@@ -13,6 +13,38 @@ func stepPtr(v float64) *float64 {
 	return new(v)
 }
 
+func TestEscalatorTierCeiling(t *testing.T) {
+	for _, ceiling := range []string{"light", "standard", "frontier", ""} {
+		t.Run(ceiling, func(t *testing.T) {
+			cfg := testRouter()
+			cfg.MaxTier = nil
+			if ceiling != "" {
+				cfg.MaxTier = map[string]string{"execute": ceiling, "review": "standard"}
+			}
+			esc := NewEscalator()
+			out, _, attempts := esc.Prepare(cfg, "task", "execute", nil)
+			if attempts != 0 || out.MaxTierFor("execute") != cfg.MaxTierFor("execute") || (out.MaxTier == nil) != (cfg.MaxTier == nil) {
+				t.Fatal("fresh config changed")
+			}
+			for i, model := range []string{"a", "b", "c"} {
+				esc.Record("task", model)
+				out, _, _ = esc.Prepare(cfg, "task", "execute", nil)
+				want := min(modelconfig.TierFrontier, cfg.MaxTierFor("execute")+modelconfig.Tier(i+1))
+				if out.MaxTierFor("execute") != want {
+					t.Fatalf("ceiling = %v, want %v", out.MaxTier, want)
+				}
+				out.MaxTier["execute"] = "light"
+				if cfg.MaxTier["execute"] != ceiling {
+					t.Fatal("input tier map mutated")
+				}
+				if ceiling != "" && out.MaxTier["review"] != "standard" {
+					t.Fatal("other stage lost")
+				}
+			}
+		})
+	}
+}
+
 func TestEscalatorRaisesTheFloorAndExcludesPriorModels(t *testing.T) {
 	esc := NewEscalator()
 	cfg := testRouter()

@@ -72,6 +72,68 @@ func byKey(ranked []Scored, key string) Scored {
 	return Scored{}
 }
 
+func TestResolveName(t *testing.T) {
+	snap := Snapshot{Models: map[string]map[string]float64{}}
+	for _, name := range []string{"llama-x", "claude-haiku-4-5", "gpt-oss", "kimi-k2", "exact-preview", "exact", "dated", "release", "alias"} {
+		snap.Models[name] = uniform(90)
+	}
+	cfg := testRouter()
+	cfg.Aliases = map[string]string{"x/exact": "alias", "x/kimi-k2": "missing"}
+	for _, tc := range []struct {
+		key, want string
+		known     bool
+	}{
+		{"@cf/meta/llama-x", "llama-x", true},
+		{"anthropic/claude-haiku-4-5-20251001", "claude-haiku-4-5", true},
+		{"ollama/gpt-oss:120b", "gpt-oss", true},
+		{"x/Kimi-K2", "kimi-k2", true},
+		{"x/exact-preview", "exact-preview", true},
+		{"x/exact", "alias", true},
+		{"x/kimi-k2", "kimi-k2", true},
+		{"x/dated-2025-10-01", "dated", true},
+		{"x/release-latest", "release", true},
+		{"x/release-highspeed", "release", true},
+		{"x/release-preview", "release", true},
+		{"x/unknown", "unknown", false},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			name, known := ResolveName(cfg, snap, tc.key)
+			if name != tc.want || known != tc.known {
+				t.Fatalf("ResolveName = %q, %v", name, known)
+			}
+			ranked := Rank(cfg, snap, "review", map[string]float64{"coding": 1}, []Candidate{{Key: tc.key}}, Estimate{})
+			if ranked[0].Known != tc.known || (tc.known && !near(ranked[0].Q, 0.9)) {
+				t.Fatalf("resolved quality = %+v", ranked)
+			}
+		})
+	}
+}
+
+func TestRankTierCeilings(t *testing.T) {
+	for _, tc := range []struct {
+		stage, cap string
+		want       modelconfig.Tier
+		outcome    ceilingOutcome
+	}{
+		{"execute", "", modelconfig.TierStandard, ceilingApplied},
+		{"discover", "", modelconfig.TierStandard, ceilingApplied},
+		{"review", "", modelconfig.TierFrontier, ceilingNone},
+		{"execute", "light", modelconfig.TierLight, ceilingApplied},
+	} {
+		t.Run(tc.stage+tc.cap, func(t *testing.T) {
+			cfg := testRouter()
+			if tc.cap != "" {
+				cfg.MaxTier[tc.stage] = tc.cap
+			}
+			cfg.Aliases = map[string]string{"x/gpt-6": "strong", "x/kimi-k3": "allround", "x/gpt-5-mini": "cheap"}
+			ranked, outcome := rankCapped(cfg, testSnapshot(), tc.stage, map[string]float64{"coding": 1}, []Candidate{{Key: "x/gpt-6"}, {Key: "x/kimi-k3"}, {Key: "x/gpt-5-mini"}}, Estimate{})
+			if ranked[0].Tier != tc.want || outcome != tc.outcome {
+				t.Fatalf("ranked = %+v, outcome = %v", ranked, outcome)
+			}
+		})
+	}
+}
+
 func TestRankLambdaShiftsThePickTowardTheCheaperModel(t *testing.T) {
 	cfg := testRouter()
 	snap := testSnapshot()
