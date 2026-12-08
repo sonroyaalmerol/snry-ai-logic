@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/atomicfile"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/filelock"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 )
 
@@ -92,22 +93,41 @@ func (s *session) Path() string {
 	return s.path
 }
 
-func (s *session) persistLocked() error {
-	if disk, found, err := loadSessionFile(s.path); err == nil && found {
-		if s.st.Nudges == nil {
-			s.st.Nudges = map[string]int{}
-		}
-		for key, count := range disk.Nudges {
-			if count > s.st.Nudges[key] {
-				s.st.Nudges[key] = count
-			}
-		}
-	}
-	if err := saveSessionFile(s.path, s.st); err != nil {
+func lockPath(path string) string {
+	return filepath.Join(filepath.Dir(filepath.Dir(path)), locksDirName, filepath.Base(path)+lockFileExt)
+}
+
+func withFileLock(path string, fn func() error) error {
+	lock := lockPath(path)
+	if err := os.MkdirAll(filepath.Dir(lock), dirMode); err != nil {
 		return err
 	}
-	s.exists = true
-	return nil
+	unlock, err := filelock.Lock(lock)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return fn()
+}
+
+func (s *session) persistLocked() error {
+	return withFileLock(s.path, func() error {
+		if disk, found, err := loadSessionFile(s.path); err == nil && found {
+			if s.st.Nudges == nil {
+				s.st.Nudges = map[string]int{}
+			}
+			for key, count := range disk.Nudges {
+				if count > s.st.Nudges[key] {
+					s.st.Nudges[key] = count
+				}
+			}
+		}
+		if err := saveSessionFile(s.path, s.st); err != nil {
+			return err
+		}
+		s.exists = true
+		return nil
+	})
 }
 
 func (s *session) fail(err error) {
@@ -223,11 +243,32 @@ func (s *session) BumpNudge(sessionID string) (int, error) {
 	if s.st.Nudges == nil {
 		s.st.Nudges = map[string]int{}
 	}
-	s.st.Nudges[sessionID]++
-	if err := s.persistLocked(); err != nil {
+	var count int
+	err := withFileLock(s.path, func() error {
+		disk, found, err := loadSessionFile(s.path)
+		if err != nil {
+			return err
+		}
+		next := s.st
+		if found {
+			next = disk
+			if next.Nudges == nil {
+				next.Nudges = map[string]int{}
+			}
+		}
+		count = max(s.st.Nudges[sessionID], disk.Nudges[sessionID]) + 1
+		next.Nudges[sessionID] = count
+		if err := saveSessionFile(s.path, next); err != nil {
+			return err
+		}
+		s.st.Nudges[sessionID] = count
+		s.exists = true
+		return nil
+	})
+	if err != nil {
 		return 0, err
 	}
-	return s.st.Nudges[sessionID], nil
+	return count, nil
 }
 
 func (s *session) take() (queuedMessage, bool) {

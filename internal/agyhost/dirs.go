@@ -23,6 +23,8 @@ const (
 
 	sessionsDirName = "sessions"
 	sessionFileExt  = ".json"
+	locksDirName    = "locks"
+	lockFileExt     = ".lock"
 
 	dirMode  os.FileMode = 0o700
 	fileMode os.FileMode = 0o600
