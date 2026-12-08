@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/sonroyaalmerol/snry-ai-logic"
-	"github.com/sonroyaalmerol/snry-ai-logic/install"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/install"
 )
 
 type installOpts struct {

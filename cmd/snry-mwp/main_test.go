@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-ai-logic/engine"
-	"github.com/sonroyaalmerol/snry-ai-logic/modelconfig"
-	"github.com/sonroyaalmerol/snry-ai-logic/rpc"
-	"github.com/sonroyaalmerol/snry-ai-logic/worker"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/rpc"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 )
 
 const (
@@ -26,7 +26,7 @@ const (
 	rpcTimeout = 30 * time.Second
 )
 
-const goldenDescribe = "../../engine/testdata/describe-default.json"
+const goldenDescribe = "../../internal/engine/testdata/describe-default.json"
 
 type output struct {
 	Stdout string

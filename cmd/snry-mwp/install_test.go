@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-ai-logic/install"
-	"github.com/sonroyaalmerol/snry-ai-logic/modelconfig"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/install"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 )
 
 func TestInstallUsageErrors(t *testing.T) {

@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/sonroyaalmerol/snry-ai-logic/install"
-	"github.com/sonroyaalmerol/snry-ai-logic/rpc"
-	"github.com/sonroyaalmerol/snry-ai-logic/worker"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/install"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/rpc"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 )
 
 var version = rpc.Version

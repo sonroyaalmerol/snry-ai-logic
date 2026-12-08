@@ -17,11 +17,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-ai-logic/engine"
-	"github.com/sonroyaalmerol/snry-ai-logic/modelconfig"
-	"github.com/sonroyaalmerol/snry-ai-logic/router"
-	"github.com/sonroyaalmerol/snry-ai-logic/rpc"
-	"github.com/sonroyaalmerol/snry-ai-logic/worker"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/rpc"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 )
 
 const (

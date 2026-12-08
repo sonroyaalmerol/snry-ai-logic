@@ -1,0 +1,177 @@
+package compaction
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/quota"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
+)
+
+const (
+	MaxModifiedPaths = 60
+	MaxTokens        = 6144
+)
+
+type Event struct {
+	Reason             string   `json:"reason"`
+	CustomInstructions string   `json:"customInstructions"`
+	PreviousSummary    string   `json:"previousSummary"`
+	Transcript         string   `json:"transcript"`
+	ModifiedPaths      []string `json:"modifiedPaths"`
+}
+
+type Result struct {
+	Cancel   bool            `json:"cancel"`
+	Summary  string          `json:"summary,omitempty"`
+	ModelID  string          `json:"modelId,omitempty"`
+	Provider string          `json:"provider,omitempty"`
+	Usage    json.RawMessage `json:"usage,omitempty"`
+}
+
+type cancelError struct {
+	reason string
+}
+
+func (e *cancelError) Error() string {
+	return e.reason
+}
+
+func cancelled(reason string) error {
+	return &cancelError{reason: reason}
+}
+
+func inStageSession(host ports.Host) bool {
+	return len(host.Session().CustomEntries(workflow.MarkerType)) > 0
+}
+
+func BeforeCompact(ctx context.Context, host ports.Host, doer quota.Doer, endpoints quota.Endpoints, models modelconfig.Compaction, ev Event) Result {
+	if ev.Reason != ReasonManual && inStageSession(host) {
+		return Result{Cancel: true}
+	}
+	if ctx.Err() != nil {
+		return cancelResult(ctx, host, ReasonAborted)
+	}
+	result, err := summarize(ctx, host, doer, endpoints, models, ev)
+	if err != nil {
+		reason := FailedText(models)
+		var c *cancelError
+		if errors.As(err, &c) {
+			reason = c.reason
+		}
+		return cancelResult(ctx, host, reason)
+	}
+	return result
+}
+
+func cancelResult(ctx context.Context, host ports.Host, reason string) Result {
+	if ctx.Err() == nil {
+		host.UI().Notify(ports.LevelWarning, CancelledText(reason))
+	}
+	return Result{Cancel: true}
+}
+
+func summarize(ctx context.Context, host ports.Host, doer quota.Doer, endpoints quota.Endpoints, models modelconfig.Compaction, ev Event) (Result, error) {
+	current := host.Models().Current()
+	candidates := candidates(host.Models(), doer, endpoints, models, current)
+	selected, err := availability.ResolveModel(ctx, host, availability.RoleCompaction, models.Original, candidates, false)
+	if err != nil {
+		return Result{}, err
+	}
+	if selected == "" {
+		return Result{}, cancelled(NoEligibleText(models))
+	}
+	provider, id, _ := strings.Cut(selected, "/")
+	if current != nil && strings.ToLower(current.ID) == strings.ToLower(id) {
+		return Result{}, cancelled(ReasonAlsoPrimary)
+	}
+	model, ok := host.Models().Find(provider, id)
+	if !ok {
+		return Result{}, cancelled(ReasonNotRegistered)
+	}
+
+	response, err := host.Models().Complete(ctx, request(host, model, ev))
+	if err != nil {
+		if ctx.Err() == nil && availability.AvailabilityFailure(err.Error()) {
+			if _, chooseErr := availability.ChooseReplacement(ctx, host, availability.RoleCompaction, models.Original, selected, candidates, availability.FailureLabel(err.Error()), true); chooseErr != nil {
+				return Result{}, chooseErr
+			}
+		}
+		return Result{}, err
+	}
+	if ctx.Err() != nil {
+		return Result{}, cancelled(ReasonAborted)
+	}
+	if response.StopReason != StopReasonStop {
+		if availability.AvailabilityFailure(response.ErrorMessage) {
+			if _, chooseErr := availability.ChooseReplacement(ctx, host, availability.RoleCompaction, models.Original, selected, candidates, availability.FailureLabel(response.ErrorMessage), true); chooseErr != nil {
+				return Result{}, chooseErr
+			}
+		}
+		return Result{}, cancelled(NotCompletedText(models, response.StopReason))
+	}
+	summary := strings.TrimSpace(textContent(response.Content))
+	if summary == "" {
+		return Result{}, cancelled(EmptySummaryText(models))
+	}
+	return Result{Summary: summary + modifiedPaths(ev.ModifiedPaths), ModelID: id, Provider: provider, Usage: response.Usage}, nil
+}
+
+func candidates(models ports.Models, doer quota.Doer, endpoints quota.Endpoints, cfg modelconfig.Compaction, current *ports.Current) []availability.Candidate {
+	candidates := availability.ModelCandidates(models, doer, endpoints, []string{cfg.Original, cfg.Alternate})
+	if current == nil {
+		return candidates
+	}
+	primary := strings.ToLower(current.ID)
+	for i := range candidates {
+		_, id, _ := strings.Cut(candidates[i].Key, "/")
+		if strings.ToLower(id) == primary {
+			candidates[i].Availability = func(context.Context) (quota.Availability, error) {
+				return quota.Availability{Status: quota.StatusUnavailable, Detail: DetailPrimarySelected}, nil
+			}
+		}
+	}
+	return candidates
+}
+
+func request(host ports.Host, model ports.ModelRef, ev Event) ports.CompleteRequest {
+	return ports.CompleteRequest{
+		Model:          model,
+		SystemPrompt:   SystemPrompt,
+		Messages:       []ports.Message{{Role: RoleUser, Content: UserContent(ev.CustomInstructions, ev.PreviousSummary, ev.Transcript), Timestamp: host.Env().Now().UnixMilli()}},
+		MaxTokens:      MaxTokens,
+		Reasoning:      Reasoning,
+		CacheRetention: CacheRetention,
+		SessionID:      host.Env().NewID(),
+	}
+}
+
+func textContent(blocks []ports.ContentBlock) string {
+	var texts []string
+	for _, block := range blocks {
+		if block.Type == BlockTypeText {
+			texts = append(texts, block.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
+}
+
+func modifiedPaths(paths []string) string {
+	modified := slices.Compact(slices.Sorted(slices.Values(paths)))
+	if len(modified) == 0 {
+		return ""
+	}
+	shown := modified
+	suffix := ""
+	if len(modified) > MaxModifiedPaths {
+		shown = modified[:MaxModifiedPaths]
+		suffix = MorePathsText(len(modified) - MaxModifiedPaths)
+	}
+	return ModifiedPathsText(strings.Join(shown, ", ")) + suffix
+}

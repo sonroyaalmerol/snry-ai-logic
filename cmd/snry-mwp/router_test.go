@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-ai-logic/router"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 )
 
 const fixtureTable = `model,AMPS_Hard,code_completion,code_generation,connections,javascript,math_comp,paraphrase,python,spatial,summarize,tablejoin,tablereformat,typos,zebra_puzzle
