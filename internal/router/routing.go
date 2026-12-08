@@ -64,7 +64,7 @@ func PickImplementerWith(
 	var fallbackKeys []string
 	seen := make(map[string]bool, len(cfg.Implementers))
 	for _, key := range cfg.Implementers {
-		if seen[key] || skip[ProviderOf(key)] {
+		if seen[key] || skip[availability.ProviderOf(key)] {
 			continue
 		}
 		seen[key] = true

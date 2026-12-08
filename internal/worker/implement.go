@@ -270,10 +270,10 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	}
 	if !result.OK {
 		if ctx.Err() == nil && !result.Killed && implementerQuotaRe.MatchString(result.Error) {
-			w.skipProvider(router.ProviderOf(model))
+			w.skipProvider(availability.ProviderOf(model))
 		}
 		next := ""
-		if w.skipSet()[router.ProviderOf(model)] {
+		if w.skipSet()[availability.ProviderOf(model)] {
 			next = ProviderSkippedNote
 		}
 		return ToolResult{

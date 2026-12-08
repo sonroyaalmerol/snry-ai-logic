@@ -49,7 +49,7 @@ func TestGuardrails_ImplementersAndPrompt(t *testing.T) {
 		t.Fatalf("IsReviewTier(glm) should be false")
 	}
 
-	if got := ProviderOf("ollama-cloud/kimi-k2.7-code"); got != "ollama-cloud" {
+	if got := availability.ProviderOf("ollama-cloud/kimi-k2.7-code"); got != "ollama-cloud" {
 		t.Fatalf("ProviderOf = %q, want ollama-cloud", got)
 	}
 

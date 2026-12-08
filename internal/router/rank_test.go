@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 )
@@ -418,7 +419,7 @@ func TestModelNameAndProvider(t *testing.T) {
 	if ModelName(cfg, "zai/glm-5.4") != "glm-5.4" || ModelName(cfg, "empty/x") != "x" || ModelName(cfg, "ollama-cloud/mimo-v2.6-flash") != "mimo-v2.6-flash" || ModelName(cfg, "bare") != "bare" {
 		t.Fatal("ModelName mismatch")
 	}
-	if ProviderOf("antigravity/gemini-4-carbon-medium") != "antigravity" || ProviderOf("bare") != "bare" || ProviderOf("") != "" {
+	if availability.ProviderOf("antigravity/gemini-4-carbon-medium") != "antigravity" || availability.ProviderOf("bare") != "bare" || availability.ProviderOf("") != "" {
 		t.Fatal("ProviderOf mismatch")
 	}
 }

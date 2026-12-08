@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 )
@@ -46,11 +47,6 @@ type ranking struct {
 	scored Scored
 	priced bool
 	window int
-}
-
-func ProviderOf(key string) string {
-	provider, _, _ := strings.Cut(key, "/")
-	return provider
 }
 
 func ModelName(cfg modelconfig.Router, key string) string {
@@ -213,7 +209,7 @@ func weightedPercentile(values map[string]float64, categories map[string]float64
 }
 
 func cost(cfg modelconfig.Router, snap Snapshot, cand Candidate, est Estimate) (float64, bool) {
-	if slices.Contains(cfg.QuotaProviders, ProviderOf(cand.Key)) {
+	if slices.Contains(cfg.QuotaProviders, availability.ProviderOf(cand.Key)) {
 		util := unknownQuotaUtil
 		if cand.HasQuota {
 			util = clamp01(cand.QuotaUtil)
