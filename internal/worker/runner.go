@@ -84,21 +84,34 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 	}()
 
 	reaped := make(chan struct{})
+	var killMu sync.Mutex
+	exited := false
+	kill := func(sig syscall.Signal) {
+		killMu.Lock()
+		defer killMu.Unlock()
+		if !exited {
+			_ = syscall.Kill(-cmd.Process.Pid, sig)
+		}
+	}
 	go func() {
 		select {
 		case <-runCtx.Done():
 			state.markKilled()
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+			kill(syscall.SIGTERM)
 			select {
 			case <-reaped:
 			case <-time.After(forceKillDelay):
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+				kill(syscall.SIGKILL)
 			}
 		case <-reaped:
 		}
 	}()
 
 	readers.Wait()
+	waitExited(cmd.Process.Pid)
+	killMu.Lock()
+	exited = true
+	killMu.Unlock()
 	waitErr := cmd.Wait()
 	close(reaped)
 
