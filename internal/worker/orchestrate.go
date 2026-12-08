@@ -148,22 +148,28 @@ const (
 )
 
 func (w *AgyWorker) chain(inv inventory.Set, cfg modelconfig.Config, discovery bool, requested string) (chain []string, notes []string, missing *inventory.Missing) {
+	piInventory := inventory.Set{Pi: inv.Pi, PiErr: inv.PiErr}
+	agyInventory := inventory.Set{Agy: inv.Agy, AgyErr: inv.AgyErr}
+	providers := cfg.RouterConfig().QuotaProviders
 	if discovery {
 		keys, missing := inv.PiCandidates(RoleResearch, cfg.Scouts)
+		notes = piInventory.ChainNotes(RoleResearch, cfg.Scouts, keys, providers, false)
 		if requested != "" {
-			return lead(requested, keys), noteIf(missing), nil
+			return lead(requested, keys), append(notes, noteIf(missing)...), nil
 		}
-		return keys, nil, missing
+		return keys, notes, missing
 	}
 	agy, agyMissing := inv.AgyCandidates(RoleReview, cfg.Antigravity)
 	reviewers, reviewerMissing := inv.PiCandidates(RoleReview, cfg.Reviewer)
 	chain = append(agy, reviewers...)
-	notes = append(noteIf(agyMissing), noteIf(reviewerMissing)...)
+	notes = append(agyInventory.ChainNotes(RoleReview, cfg.Antigravity, agy, providers, true), piInventory.ChainNotes(RoleReview, cfg.Reviewer, reviewers, providers, false)...)
+	notes = append(notes, noteIf(agyMissing)...)
+	notes = append(notes, noteIf(reviewerMissing)...)
 	if requested != "" {
 		return lead(requested, chain), notes, nil
 	}
 	if agyMissing != nil && reviewerMissing != nil {
-		return nil, nil, inventory.Neither(RoleReview, agyMissing, reviewerMissing)
+		return nil, notes, inventory.Neither(RoleReview, agyMissing, reviewerMissing)
 	}
 	return chain, notes, nil
 }

@@ -233,6 +233,53 @@ func (s Set) ImplementerCandidates(prefs []string) (keys []string, missing *Miss
 	return keys, nil
 }
 
+func (s Set) Stale(prefs []string, bare bool) []string {
+	var listed []string
+	if bare {
+		if s.AgyErr == nil {
+			listed = s.AgyIDs()
+		}
+	} else {
+		if s.PiErr == nil {
+			listed = append(listed, s.PiKeys()...)
+		}
+		if s.AgyErr == nil {
+			listed = append(listed, s.AgyKeys()...)
+		}
+	}
+	_, stale := modelconfig.Apply(prefs, listed)
+	return stale
+}
+
+func (s Set) ProviderGap(provider string, chain []string) bool {
+	hasProvider := func(keys []string) bool {
+		return slices.ContainsFunc(keys, func(key string) bool {
+			return strings.HasPrefix(key, provider+"/")
+		})
+	}
+	return (s.PiErr == nil && hasProvider(s.PiKeys()) || s.AgyErr == nil && hasProvider(s.AgyKeys())) && !hasProvider(chain)
+}
+
+func (s Set) ChainNotes(role string, prefs, chain, providers []string, bare bool) []string {
+	if len(prefs) == 0 {
+		return nil
+	}
+	var notes []string
+	if stale := s.Stale(prefs, bare); len(stale) > 0 {
+		list := strings.Join(stale[:min(3, len(stale))], ", ")
+		if len(stale) > 3 {
+			list += fmt.Sprintf(" (+%d more)", len(stale)-3)
+		}
+		notes = append(notes, "config: not in inventory (ignored): "+list)
+	}
+	for _, provider := range providers {
+		if s.ProviderGap(provider, chain) {
+			notes = append(notes, fmt.Sprintf("config: no %s models in %s chain", provider, role))
+		}
+	}
+	return notes
+}
+
 func (s Set) Unavailable() []string {
 	var notes []string
 	if s.PiErr != nil {

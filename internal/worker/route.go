@@ -80,7 +80,7 @@ func workerCandidates(cfg modelconfig.Router, keys []string) []string {
 	}
 	var kept []string
 	for _, key := range keys {
-		if slices.Contains(cfg.WorkerCandidates, key) {
+		if slices.ContainsFunc(cfg.WorkerCandidates, func(pattern string) bool { return modelconfig.MatchKey(pattern, key) }) {
 			kept = append(kept, key)
 		}
 	}

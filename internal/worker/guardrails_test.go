@@ -489,7 +489,7 @@ func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
 	widgetCalls := widgetLineCalls(e)
 	found := false
 	for _, call := range widgetCalls {
-		if len(call) > 0 && strings.HasPrefix(call[0], "⚙ Reviewer gemini-4-hydrogen-low · ") && strings.HasSuffix(call[0], " · 2 steps") && slices.Contains(call, "   → view_file retry.go") {
+		if len(call) > 0 && strings.HasPrefix(call[0], "⚙ Reviewer gemini-4-hydrogen-low · ") && strings.HasSuffix(call[0], " · 4 steps") && slices.Contains(call, "   config: no opencode-go models in review chain") && slices.Contains(call, "   → view_file retry.go") {
 			found = true
 		}
 	}

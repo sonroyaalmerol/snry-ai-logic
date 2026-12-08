@@ -199,20 +199,30 @@ func IsAntigravity(key string) bool {
 	return strings.HasPrefix(key, AntigravityProvider+"/")
 }
 
+func MatchKey(pattern, key string) bool {
+	return pattern == key || strings.Contains(pattern, "*") && globMatch(pattern, key)
+}
+
 func Apply(preferences, inventory []string) (keys, stale []string) {
 	if len(preferences) == 0 {
 		return slices.Clone(inventory), nil
 	}
-	listed := make(map[string]bool, len(inventory))
-	for _, key := range inventory {
-		listed[key] = true
-	}
-	for _, key := range preferences {
-		if listed[key] {
-			keys = append(keys, key)
-			continue
+	seen := make(map[string]bool, len(inventory))
+	for _, pattern := range preferences {
+		matched := false
+		for _, key := range inventory {
+			if !MatchKey(pattern, key) {
+				continue
+			}
+			matched = true
+			if !seen[key] {
+				keys = append(keys, key)
+				seen[key] = true
+			}
 		}
-		stale = append(stale, key)
+		if !matched {
+			stale = append(stale, pattern)
+		}
 	}
 	return keys, stale
 }

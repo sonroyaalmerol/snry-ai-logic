@@ -270,7 +270,7 @@ func TestImplementWorkerCustomChain(t *testing.T) {
 		t.Fatalf("blocked = %+v", blocked)
 	}
 	notes, _ := blocked.Details["notes"].([]string)
-	if len(notes) != 2 || !strings.HasPrefix(notes[0], "zai/glm-5.4: ") || !strings.HasPrefix(notes[1], "antigravity/gemini-4-carbon-medium: ") {
+	if len(notes) != 4 || notes[0] != "config: no ollama-cloud models in implementer chain" || notes[1] != "config: no opencode-go models in implementer chain" || !strings.HasPrefix(notes[2], "zai/glm-5.4: ") || !strings.HasPrefix(notes[3], "antigravity/gemini-4-carbon-medium: ") {
 		t.Fatalf("notes = %q, want the configured order", notes)
 	}
 	if names := e.runner.Names(); !slices.Equal(names, []string{"agy"}) {

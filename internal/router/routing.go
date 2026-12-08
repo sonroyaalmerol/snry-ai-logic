@@ -66,15 +66,27 @@ func PickImplementerWith(
 ) (ImplementerChoice, error) {
 	notes := []string{}
 	keys, missing := inv.ImplementerCandidates(cfg.Implementers)
+	notes = append(notes, inv.ChainNotes("implementer", cfg.Implementers, keys, cfg.RouterConfig().QuotaProviders, false)...)
 	if missing != nil {
 		return ImplementerChoice{Model: "", Notes: append(notes, missing.Error())}, nil
 	}
 	var order []string
+	skipped := map[string][]string{}
 	for _, key := range keys {
-		if skip[availability.ProviderOf(key)] {
+		provider := availability.ProviderOf(key)
+		if skip[provider] {
+			skipped[provider] = append(skipped[provider], key)
 			continue
 		}
 		order = append(order, key)
+	}
+	var providers []string
+	for provider := range skipped {
+		providers = append(providers, provider)
+	}
+	slices.Sort(providers)
+	for _, provider := range providers {
+		notes = append(notes, fmt.Sprintf("router: skipped this session after a quota failure (%s): %s", provider, capList(skipped[provider], summaryEntries)))
 	}
 	if len(order) == 0 {
 		return ImplementerChoice{Model: "", Notes: append(notes, DetailEveryProviderSkipped)}, nil
