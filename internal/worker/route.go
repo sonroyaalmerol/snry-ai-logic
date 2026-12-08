@@ -111,14 +111,6 @@ func dropExcluded(candidates []availability.Candidate, excluded []string) []avai
 	return out
 }
 
-func DropExcluded(candidates []availability.Candidate, excluded []string) []availability.Candidate {
-	return dropExcluded(candidates, excluded)
-}
-
-func OrderCandidates(candidates []availability.Candidate, order []string) []availability.Candidate {
-	return orderCandidates(candidates, order)
-}
-
 func orderCandidates(candidates []availability.Candidate, order []string) []availability.Candidate {
 	byKey := make(map[string]availability.Candidate, len(candidates))
 	for _, cand := range candidates {
