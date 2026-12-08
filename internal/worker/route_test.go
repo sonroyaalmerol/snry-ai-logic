@@ -771,6 +771,43 @@ func TestRouter_QuotaUtilizationRanksTheReviewerPools(t *testing.T) {
 	}
 }
 
+func TestRouter_DroppedScoutNeverDispatched(t *testing.T) {
+	const scored, unscored = "zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash"
+	for _, tc := range []struct {
+		name       string
+		used       float64
+		mode, want string
+	}{
+		{"scored ready", 0, modelconfig.UnscoredDrop, scored},
+		{"scored depleted", 100, modelconfig.UnscoredDrop, ""},
+		{"fallback", 100, modelconfig.UnscoredFallback, unscored},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			cfg := testPrefs()
+			cfg.Scouts = []string{unscored, scored}
+			e.enableRouterConfig(t, snapshotFavouring(map[string]map[string]float64{"glm-5.3-flash": scoreRow(80, 80)}), cfg, func(block *modelconfig.Router) { block.Unscored = tc.mode })
+			e.scriptDecider(`{"c":"reasoning","p":0.9}`)
+			e.set(func() { e.zaiUsed = tc.used })
+			res, err := e.agy.Execute(context.Background(), worker.AgyParams{Prompt: "Explore repo"}, nil)
+			if tc.want == "" {
+				if err == nil || err.Error() != "No research model selected. No model request was sent." {
+					t.Fatalf("dispatch = %+v, %v", res, err)
+				}
+			} else if err != nil || res.IsError || res.Details["model"] != tc.want {
+				t.Fatalf("dispatch = %+v, %v, want %s", res, err, tc.want)
+			}
+			if tc.mode == modelconfig.UnscoredDrop {
+				for _, call := range e.runner.Calls() {
+					if slices.Contains(call.Args, unscored) {
+						t.Fatalf("dispatched unscored: %+v", call)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestRouter_NeverDispatchesIneligibleModels(t *testing.T) {
 	e := newEnv(t)
 	e.fake.AvailableFn = listModels(

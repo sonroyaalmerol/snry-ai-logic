@@ -79,15 +79,10 @@ func PickImplementerWith(
 	if len(order) == 0 {
 		return ImplementerChoice{Model: "", Notes: append(notes, DetailEveryProviderSkipped)}, nil
 	}
-	order, excluded := cfg.RouterConfig().FilterEligible(order)
-	var eligNote string
-	if len(excluded) > 0 {
-		eligNote = fmt.Sprintf("router: ineligible (%s): %s", modelconfig.IneligibleProprietary, strings.Join(excluded, ", "))
-	}
+	order, byReason := cfg.RouterConfig().Ineligible(order)
+	eligNotes := modelconfig.IneligibleNotes(byReason)
 	if len(order) == 0 {
-		if eligNote != "" {
-			notes = append(notes, eligNote)
-		}
+		notes = append(notes, eligNotes...)
 		return ImplementerChoice{Model: "", Notes: append(notes, DetailNoEligibleImplementer)}, nil
 	}
 	if opts.Router != nil {
@@ -95,8 +90,10 @@ func PickImplementerWith(
 		order = ApplyOrder(order, decision, opts.Demote)
 		notes = append(notes, decision.Notes...)
 	}
-	if eligNote != "" && !slices.Contains(notes, eligNote) {
-		notes = append(notes, eligNote)
+	for _, note := range eligNotes {
+		if !slices.Contains(notes, note) {
+			notes = append(notes, note)
+		}
 	}
 	var fallbackKeys []string
 	for _, key := range order {

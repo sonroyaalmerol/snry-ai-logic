@@ -111,6 +111,16 @@ func dropExcluded(candidates []availability.Candidate, excluded []string) []avai
 	return out
 }
 
+func keepKeys(candidates []availability.Candidate, keys []string) []availability.Candidate {
+	var kept []availability.Candidate
+	for _, cand := range candidates {
+		if slices.Contains(keys, cand.Key) {
+			kept = append(kept, cand)
+		}
+	}
+	return kept
+}
+
 func orderCandidates(candidates []availability.Candidate, order []string) []availability.Candidate {
 	byKey := make(map[string]availability.Candidate, len(candidates))
 	for _, cand := range candidates {

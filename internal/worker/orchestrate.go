@@ -296,11 +296,9 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		return ToolResult{}, errText(missing.Error())
 	}
 	if requested == "" {
-		var excluded []string
-		chain, excluded = cfg.RouterConfig().FilterEligible(chain)
-		if len(excluded) > 0 {
-			notes = append(notes, fmt.Sprintf("router: ineligible (%s): %s", modelconfig.IneligibleProprietary, strings.Join(excluded, ", ")))
-		}
+		var byReason map[string][]string
+		chain, byReason = cfg.RouterConfig().Ineligible(chain)
+		notes = append(notes, modelconfig.IneligibleNotes(byReason)...)
 	}
 	original := ""
 	if len(chain) > 0 {
@@ -532,13 +530,16 @@ func (w *AgyWorker) routeDispatch(ctx context.Context, params AgyParams, stage, 
 	decision := task.decide(ctx, w.deps, meter, params.Prompt, rankKeys)
 	notes := task.notes(decision)
 	candidates = dropExcluded(candidates, decision.Excluded)
-	if slices.Contains(decision.Excluded, original) {
+	ordered := router.ApplyOrder(rankKeys, decision, task.exclude)
+	if decision.DropUnscored {
+		candidates = keepKeys(candidates, ordered)
+	}
+	if slices.Contains(decision.Excluded, original) || decision.DropUnscored && !slices.Contains(ordered, original) {
 		original = ""
 		if len(candidates) > 0 {
 			original = candidates[0].Key
 		}
 	}
-	ordered := router.ApplyOrder(rankKeys, decision, task.exclude)
 	candidates = orderCandidates(candidates, ordered)
 	ready, notes, err := firstReady(ctx, candidates, notes)
 	if err != nil {

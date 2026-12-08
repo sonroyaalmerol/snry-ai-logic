@@ -447,6 +447,34 @@ func TestPickImplementerWithMeterProbesEachProviderOnce(t *testing.T) {
 	}
 }
 
+func TestPickImplementerDemotedCodexBeforeUnscoredGLM(t *testing.T) {
+	env := newPickerEnv(t)
+	env.setZai(80)
+	const kimi, gemini, codex, glm = "opencode-go/kimi-k2.6", "antigravity/gemini-x", "openai-codex/gpt-5.5", "zai/glm-4.7"
+	inv := inventory.NewSet([]ports.Model{{Provider: "opencode-go", ID: "kimi-k2.6"}, {Provider: "openai-codex", ID: "gpt-5.5"}, {Provider: "zai", ID: "glm-4.7"}}, nil, []ports.Model{{Provider: "antigravity", ID: "gemini-x"}}, nil)
+	fake := portstest.New(t.TempDir(), t.TempDir())
+	fake.FindFn = func(provider, id string) (ports.ModelRef, bool) {
+		return ports.ModelRef{Provider: provider, ID: id}, true
+	}
+	fake.APIKeyFn = env.models.APIKey
+	cfg := modelconfig.Config{Implementers: []string{kimi, gemini, codex, glm}}
+	for _, tc := range []struct {
+		name    string
+		unknown []string
+		want    string
+	}{{"snapshot", []string{glm}, codex}, {"degraded", nil, glm}} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := PickOptions{Demote: map[string]bool{codex: true}, Router: func(context.Context, string, string, []string) Decision {
+				return Decision{Ranked: []Scored{{Key: kimi}, {Key: gemini}}, Unscored: tc.unknown}
+			}}
+			choice, err := PickImplementerWith(context.Background(), cfg, inv, fake.Models(), env.doer, env.endpoints, nil, geminiOut, opts)
+			if err != nil || choice.Model != tc.want || len(choice.Notes) != 2 || !strings.HasPrefix(choice.Notes[0], kimi+": ") || !strings.HasPrefix(choice.Notes[1], gemini+": ") {
+				t.Fatalf("pick = %+v, %v, want %s", choice, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestPickImplementer_Eligibility(t *testing.T) {
 	env := newPickerEnv(t)
 	ctx := context.Background()
