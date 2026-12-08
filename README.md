@@ -108,6 +108,55 @@ snry-mwp router refresh --agent-dir ~/.pi/agent
 Provider credentials stay in Pi's environment or `auth.json`. Never put them in
 `mwp-models.json`.
 
+### Router model rules
+
+The router classifies each model id into a family, an open-weight flag and a tier
+(`light`, `standard`, `frontier`) from the id alone. Known proprietary families are
+`claude`, `gpt`, the `o[134]` series, `gemini`, `grok`, `mistral-large`/`codestral`,
+`command`, `sonar`, `nova` and `reka`; known open families include `gpt-oss`, `qwen`,
+`kimi`, `glm`, `deepseek`, `minimax`, `mimo`, `llama`, `gemma` and the open Mistral
+models. Unknown ids are treated as open and standard tier. A model is `light` when its id
+has a whole token `mini`, `nano`, `flash`, `haiku`, `lite`, `small`, `tiny`, `air` or
+`fast`, or its largest parameter token (`8b`, `20b`) is at most 32b.
+
+Providers listed in `openWeightProviders` (default `opencode-go` and `ollama-cloud`) only
+serve open-weight models. Known proprietary models behind them are excluded before
+ranking and reported in a `router: ineligible` note; unknown families are allowed, and an
+explicitly requested model bypasses the check. Set the list to `[]` to disable the rule.
+`modelClasses` maps `provider/id` globs to `open` or `proprietary` and overrides the
+family classification; when several globs match, the longest wins.
+
+`tiers` maps globs to a tier and wins over the id heuristics, longest glob first.
+`maxTier` caps a stage: `execute` and `discover` default to `standard`, other stages are
+uncapped. The cap is soft: when nothing within the ceiling passes the stage's quality
+floor, the router allows higher tiers and says so in a note. Above-ceiling models stay as
+fallbacks after the ranked ones; ineligible models are never fallbacks.
+
+Each retry of a stage raises the quality floor by `retryFloorStep` (default 0.15, capped
+at 0.9) and lifts the ceiling one tier, up to `frontier`.
+
+To rank quality, the router resolves an id to a LiveBench entry by trying the configured
+alias, the id after the first and last `/`, a case-insensitive match, the name without a
+`:tag`, without a date suffix (`-20251103`, `-2025-11-03`) and without `-latest`,
+`-preview` or `-highspeed`. Models missing from the snapshot are not ranked but remain
+fallbacks in configured order ahead of demoted models, so keep chains free of models you
+do not want as fallbacks.
+
+Keep `decider` and any classifier cheap and explicit: a small `classify`-mode model is
+enough, frontier models are reserved for the roles that need them.
+
+```json
+{"router": {
+  "enabled": true,
+  "decider": "cloudflare-workers-ai/@cf/cloudflare/clef-flash",
+  "deciderMode": "classify",
+  "openWeightProviders": ["opencode-go", "ollama-cloud"],
+  "modelClasses": {"opencode-go/big-*": "proprietary"},
+  "tiers": {"openai-codex/*": "standard", "openai-codex/gpt-6.2-*": "frontier"},
+  "maxTier": {"execute": "standard", "discover": "standard", "default": "frontier"}
+}}
+```
+
 ### Primary model presets
 
 Presets tune the workflow for the primary model without changing the model or tool schemas.
