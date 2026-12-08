@@ -361,14 +361,29 @@ func TestStatePersistenceAndAssertActive(t *testing.T) {
 	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: StageDesign}, "sess-1"); err != nil {
 		t.Fatalf("expected active session, got %v", err)
 	}
-	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: StageDesign}, "sess-2"); err == nil || err.Error() != ErrStageSessionClosed {
+	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: StageDesign}, "sess-2"); !errors.Is(err, ErrStageClosed) {
 		t.Fatalf("expected closed session error for wrong sessionId, got %v", err)
 	}
 	if _, err := store.UpdateState(id, func(st *State) { st.Completed = true }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: StageDesign}, "sess-1"); err == nil || err.Error() != ErrStageSessionClosed {
+	if _, err := store.AssertActive(ports.Marker{ID: id, Stage: StageDesign}, "sess-1"); !errors.Is(err, ErrStageClosed) {
 		t.Fatalf("expected closed session error after completed, got %v", err)
+	}
+}
+
+func TestAssertActiveStageMismatchReturnsSentinel(t *testing.T) {
+	store := New(t.TempDir())
+	id, _, err := store.CreateRun(CreateRunOpts{Cwd: t.TempDir(), Task: "task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveState(id, State{SessionID: "sess-1", Stage: StageDesign}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.AssertActive(ports.Marker{ID: id, Stage: StagePlan}, "sess-1")
+	if !errors.Is(err, ErrStageClosed) || err.Error() != ErrStageSessionClosed {
+		t.Fatalf("AssertActive = %v, want ErrStageClosed with the unchanged message", err)
 	}
 }
 

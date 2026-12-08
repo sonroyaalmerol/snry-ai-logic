@@ -3,6 +3,7 @@ package agyhost
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -128,7 +129,7 @@ func (r hookRun) loadStage(ctx context.Context, payload hookPayload) hookStage {
 	}
 	saved, err := workflow.New(r.stateDir).AssertActive(marker, st.SessionID)
 	if err != nil {
-		if err.Error() == workflow.ErrStageSessionClosed {
+		if errors.Is(err, workflow.ErrStageClosed) {
 			return hookStage{}
 		}
 		return hookStage{status: stageStoreError, marker: marker, reason: fmt.Sprintf(HookStoreDenyFmt, marker.ID, err, path)}

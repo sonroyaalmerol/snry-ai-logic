@@ -1,6 +1,9 @@
 package workflow
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 const (
 	StatusKey = "mwp"
@@ -108,3 +111,5 @@ const (
 	KickoffOverridesFmt    = "Operator overrides take precedence over contract defaults: read %s."
 	KickoffTail            = "Work autonomously; never wait for the operator. Answer operator questions directly and keep going. If the operator asks to change course (skip ahead, go back, redo a stage, pause, resume, or stop the workflow), call mwp_control. Complete only this stage, then call mwp_handoff with its outcome and stop."
 )
+
+var ErrStageClosed = errors.New(ErrStageSessionClosed)

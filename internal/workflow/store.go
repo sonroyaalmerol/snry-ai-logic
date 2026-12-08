@@ -187,7 +187,7 @@ func (s Store) AssertActive(marker ports.Marker, sessionID string) (State, error
 		return State{}, err
 	}
 	if saved.Completed || saved.Stage != marker.Stage || saved.SessionID != sessionID {
-		return State{}, errors.New(ErrStageSessionClosed)
+		return State{}, ErrStageClosed
 	}
 	return saved, nil
 }
