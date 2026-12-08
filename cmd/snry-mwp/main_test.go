@@ -29,6 +29,8 @@ const (
 
 const goldenDescribe = "../../internal/engine/testdata/describe-default.json"
 
+const hookArgs = "snry-mwp: usage: snry-mwp hook <event> with event one of " + hookEvents + "\n\n"
+
 type output struct {
 	Stdout string
 	Stderr string
@@ -64,6 +66,10 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{"bogus"}, "snry-mwp: unknown command \"bogus\"\n\n"},
 		{[]string{cmdServe, "x"}, "snry-mwp: serve takes no arguments\n\n"},
 		{[]string{cmdVersion, "x"}, "snry-mwp: version takes no arguments\n\n"},
+		{[]string{cmdMCP, "x"}, "snry-mwp: mcp takes no arguments\n\n"},
+		{[]string{cmdHook}, hookArgs},
+		{[]string{cmdHook, ""}, hookArgs},
+		{[]string{cmdHook, "pre-tool-use", "x"}, hookArgs},
 		{[]string{cmdDescribe, "x"}, describeArgs},
 		{[]string{cmdDescribe, flagAgentDir}, describeArgs},
 		{[]string{cmdDescribe, flagAgentDir, ""}, describeArgs},

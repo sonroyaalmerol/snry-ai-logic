@@ -17,6 +17,8 @@ const (
 	cmdVersion   = "version"
 	cmdDescribe  = "describe"
 	cmdRouter    = "router"
+	cmdMCP       = "mcp"
+	cmdHook      = "hook"
 	cmdInstall   = "install"
 	cmdUninstall = "uninstall"
 
@@ -40,6 +42,8 @@ const (
 	scoutFiles  = "files"
 	scoutSearch = "search"
 	scoutRead   = "read"
+
+	hookEvents = "pre-tool-use|session-start|stop"
 )
 
 const (
@@ -58,6 +62,8 @@ Commands:
                          Write the router's LiveBench snapshot DIR/mwp-livebench.json from a leaderboard CSV (per-task columns averaged through --categories, a category-to-tasks JSON) while keeping the prices already in the snapshot. Bad input exits 1 without writing.
   router refresh --agent-dir DIR [--site URL | --url URL [--categories-url URL]] [--release DATE]
                          Download the latest LiveBench release listed by the leaderboard page (default site: livebench.ai), or the table at --url, with its category map, then write the snapshot like import. A failed download exits 1 without writing.
+  mcp                    Serve the MWP tools to the agy CLI over MCP stdio (newline-delimited JSON-RPC 2.0 on stdin/stdout): initialize, ping, tools/list and tools/call. The workspace comes from the client's roots or SNRY_MWP_AGY_WORKSPACE; state lives in SNRY_MWP_AGY_DIR, else XDG_CONFIG_HOME/snry-mwp/agy, else ~/.config/snry-mwp/agy. Logs go to stderr only.
+  hook <event>           Run one agy hook (%s) on the JSON payload read from stdin. pre-tool-use prints {"decision":"deny","reason":...} when the active MWP stage forbids the tool, session-start adds the active stage as additional context, and stop asks for a continuation ({"decision":"block"}) while a stage has no handoff. Always exits 0; failures are logged to stderr and the call is allowed.
   install [target] [--prefix DIR] [--agent-dir DIR] [--force] [--dry-run] [--write-models]
                          Copy the running binary and the pi adapter into DIR (default: ~/.local/share/snry-mwp), link the adapter into the agent directory as the snry-mwp-pi extension and copy the workflow contracts there, replacing older copies. --force replaces a link that points elsewhere, --dry-run prints the actions without writing, --write-models seeds mwp-models.json when it is absent. A conflicting link exits 1.
   uninstall [target] [--prefix DIR] [--agent-dir DIR] [--dry-run]
@@ -77,6 +83,8 @@ Scout prints the tool text and one newline to stdout. On failure it prints the r
 	ErrUnknownScoutFmt   = "unknown scout tool %q"
 	ErrScoutParamsFmt    = "invalid scout params: %v"
 	ErrScoutMissingFmt   = "scout params must include %q"
+	ErrHookArgs          = "usage: snry-mwp hook <event> with event one of " + hookEvents
+	ErrHomeFmt           = "find the home directory: %v"
 
 	DefaultLiveBenchSite = "https://livebench.ai/"
 
@@ -103,7 +111,6 @@ Scout prints the tool text and one newline to stdout. On failure it prints the r
 	ErrInstallFlagValueFmt = "%s flag %s needs a value"
 	ErrInstallTargetsFmt   = "%s takes at most one target"
 	ErrUninstallFlagFmt    = "uninstall takes no %s"
-	ErrInstallHomeFmt      = "find the home directory: %v"
 	ErrInstallExeFmt       = "locate the snry-mwp binary: %v"
 	InstallLineFmt         = "%s %s\n"
 	InstallLinkFmt         = "%s %s -> %s\n"
@@ -114,4 +121,4 @@ Scout prints the tool text and one newline to stdout. On failure it prints the r
 	InstallTargetsFmt      = "Targets: %s; the default target is %s."
 )
 
-var usageText = fmt.Sprintf(UsageFmt, worker.ScoutFilesDesc, worker.ScoutSearchDesc, worker.ScoutReadDesc, fmt.Sprintf(InstallTargetsFmt, strings.Join(install.Names(), ", "), defaultTarget))
+var usageText = fmt.Sprintf(UsageFmt, worker.ScoutFilesDesc, worker.ScoutSearchDesc, worker.ScoutReadDesc, hookEvents, fmt.Sprintf(InstallTargetsFmt, strings.Join(install.Names(), ", "), defaultTarget))

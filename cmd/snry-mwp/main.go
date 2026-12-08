@@ -66,6 +66,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return describe(dir, stdout, stderr)
 	case cmdRouter:
 		return routerCommand(rest, stdout, stderr)
+	case cmdMCP:
+		if len(rest) > 0 {
+			return usage(stderr, fmt.Errorf(ErrUnexpectedArgsFmt, cmdMCP))
+		}
+		return mcpCommand(stdin, stdout, stderr)
+	case cmdHook:
+		if len(rest) != 1 || rest[0] == "" {
+			return usage(stderr, errors.New(ErrHookArgs))
+		}
+		return hookCommand(rest[0], stdin, stdout, stderr)
 	case cmdInstall:
 		return installCommand(rest, false, stdout, stderr)
 	case cmdUninstall:

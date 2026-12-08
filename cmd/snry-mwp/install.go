@@ -117,7 +117,7 @@ func installCommand(args []string, uninstall bool, stdout, stderr io.Writer) int
 func installEnv(opts installOpts) (install.Env, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return install.Env{}, fmt.Errorf(ErrInstallHomeFmt, err)
+		return install.Env{}, fmt.Errorf(ErrHomeFmt, err)
 	}
 	exe, err := os.Executable()
 	if err == nil {
