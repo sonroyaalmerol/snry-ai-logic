@@ -8,7 +8,7 @@ import (
 )
 
 func TestBuiltinPresetSelection(t *testing.T) {
-	for key, want := range map[string]string{"anthropic/claude-opus": "claude", "fake/echo": "claude", "/": "claude", "deepseek/deepseek-reasoner": "deepseek", "openrouter/deepseek/deepseek-r1": "deepseek", "OpenAI/GPT-5": "openai", "google/gemini-2.5-pro": "google", "local/qwen3-coder": "openweights", "moonshot/kimi-k2": "openweights", "zai/glm-4.6": "openweights"} {
+	for key, want := range map[string]string{"anthropic/claude-opus": "claude", "fake/echo": "claude", "/": "claude", "deepseek/deepseek-reasoner": "deepseek", "openrouter/deepseek/deepseek-r1": "deepseek", "OpenAI/GPT-5": "openai", "opencode-go/gpt-oss-120b": "openweights", "openai/gpt-5": "openai", "deepseek/deepseek-chat": "deepseek", "google/gemini-2.5-pro": "google", "local/qwen3-coder": "openweights", "moonshot/kimi-k2": "openweights", "zai/glm-4.6": "openweights"} {
 		provider, id, _ := strings.Cut(key, "/")
 		p := modelconfig.Config{}.PresetFor(provider, id)
 		if p.Name != want || p.LenientArgs != (want != "claude") {

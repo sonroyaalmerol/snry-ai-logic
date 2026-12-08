@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 )
 
 const (
@@ -25,27 +26,31 @@ const (
 )
 
 type Router struct {
-	Enabled          bool                          `json:"enabled"`
-	Decider          string                        `json:"decider"`
-	DeciderMode      string                        `json:"deciderMode,omitempty"`
-	SkipThreshold    *float64                      `json:"skipThreshold"`
-	ClassifierWeight *float64                      `json:"classifierWeight"`
-	QuotaShadowPrice *float64                      `json:"quotaShadowPrice"`
-	UnknownPenalty   *float64                      `json:"unknownPenalty"`
-	MaxClassifyChars int                           `json:"maxClassifyChars"`
-	StaleDays        int                           `json:"staleDays"`
-	DataPath         string                        `json:"dataPath"`
-	QuotaProviders   []string                      `json:"quotaProviders"`
-	Categories       map[string]map[string]float64 `json:"categories"`
-	StagePriors      map[string]map[string]float64 `json:"stagePriors"`
-	ScoreOverrides   map[string]map[string]float64 `json:"scoreOverrides"`
-	Lambda           map[string]float64            `json:"lambda"`
-	Floor            map[string]float64            `json:"floor"`
-	OutTokens        map[string]int                `json:"outTokens"`
-	Aliases          map[string]string             `json:"aliases"`
-	Primary          *PrimaryRouter                `json:"primary,omitempty"`
-	RetryFloorStep   *float64                      `json:"retryFloorStep"`
-	WorkerCandidates []string                      `json:"workerCandidates"`
+	Enabled             bool                          `json:"enabled"`
+	Decider             string                        `json:"decider"`
+	DeciderMode         string                        `json:"deciderMode,omitempty"`
+	SkipThreshold       *float64                      `json:"skipThreshold"`
+	ClassifierWeight    *float64                      `json:"classifierWeight"`
+	QuotaShadowPrice    *float64                      `json:"quotaShadowPrice"`
+	UnknownPenalty      *float64                      `json:"unknownPenalty"`
+	MaxClassifyChars    int                           `json:"maxClassifyChars"`
+	StaleDays           int                           `json:"staleDays"`
+	DataPath            string                        `json:"dataPath"`
+	OpenWeightProviders []string                      `json:"openWeightProviders"`
+	ModelClasses        map[string]string             `json:"modelClasses"`
+	Tiers               map[string]string             `json:"tiers"`
+	MaxTier             map[string]string             `json:"maxTier"`
+	QuotaProviders      []string                      `json:"quotaProviders"`
+	Categories          map[string]map[string]float64 `json:"categories"`
+	StagePriors         map[string]map[string]float64 `json:"stagePriors"`
+	ScoreOverrides      map[string]map[string]float64 `json:"scoreOverrides"`
+	Lambda              map[string]float64            `json:"lambda"`
+	Floor               map[string]float64            `json:"floor"`
+	OutTokens           map[string]int                `json:"outTokens"`
+	Aliases             map[string]string             `json:"aliases"`
+	Primary             *PrimaryRouter                `json:"primary,omitempty"`
+	RetryFloorStep      *float64                      `json:"retryFloorStep"`
+	WorkerCandidates    []string                      `json:"workerCandidates"`
 }
 
 type PrimaryRouter struct {
@@ -69,14 +74,16 @@ type Thresholds struct {
 
 func DefaultRouter() Router {
 	return Router{
-		SkipThreshold:    new(0.75),
-		ClassifierWeight: new(0.7),
-		QuotaShadowPrice: new(0.02),
-		UnknownPenalty:   new(0.05),
-		RetryFloorStep:   new(defaultRetryFloor),
-		MaxClassifyChars: 2000,
-		StaleDays:        45,
-		QuotaProviders:   []string{"antigravity", "ollama-cloud", "opencode-go"},
+		SkipThreshold:       new(0.75),
+		ClassifierWeight:    new(0.7),
+		QuotaShadowPrice:    new(0.02),
+		UnknownPenalty:      new(0.05),
+		RetryFloorStep:      new(defaultRetryFloor),
+		MaxClassifyChars:    2000,
+		StaleDays:           45,
+		OpenWeightProviders: []string{"opencode-go", "ollama-cloud"},
+		MaxTier:             map[string]string{"execute": "standard", "discover": "standard"},
+		QuotaProviders:      []string{"antigravity", "ollama-cloud", "opencode-go"},
 		Categories: map[string]map[string]float64{
 			"agentic":   {"long_agentic": 0.6, "coding": 0.2, "browser": 0.2},
 			"coding":    {"coding": 0.8, "long_agentic": 0.2},
@@ -259,6 +266,12 @@ func (r Router) Layered() Router {
 	out.Lambda = layeredValues(out.Lambda, r.Lambda)
 	out.Floor = layeredValues(out.Floor, r.Floor)
 	out.OutTokens = layeredValues(out.OutTokens, r.OutTokens)
+	if r.OpenWeightProviders != nil {
+		out.OpenWeightProviders = append([]string{}, r.OpenWeightProviders...)
+	}
+	out.ModelClasses = layeredValues(nil, r.ModelClasses)
+	out.Tiers = layeredValues(nil, r.Tiers)
+	out.MaxTier = layeredValues(out.MaxTier, r.MaxTier)
 	out.Aliases = layeredValues(nil, r.Aliases)
 	return out
 }
@@ -327,7 +340,22 @@ func (r Router) OutTokensFor(stage string) int {
 	return stageValue(r.OutTokens, stage, func() map[string]int { return DefaultRouter().OutTokens })
 }
 
-func stageValue[V int | float64](values map[string]V, stage string, defaults func() map[string]V) V {
+func (r Router) OpenWeightOnly() []string {
+	if r.OpenWeightProviders != nil {
+		return r.OpenWeightProviders
+	}
+	return DefaultRouter().OpenWeightProviders
+}
+
+func (r Router) MaxTierFor(stage string) Tier {
+	value := stageValue(r.MaxTier, stage, func() map[string]string { return DefaultRouter().MaxTier })
+	if tier, ok := ParseTier(value); ok {
+		return tier
+	}
+	return TierFrontier
+}
+
+func stageValue[V any](values map[string]V, stage string, defaults func() map[string]V) V {
 	if values == nil {
 		values = defaults()
 	}
@@ -392,6 +420,32 @@ func (r Router) Validate() error {
 	}
 	if slices.Contains(r.QuotaProviders, "") {
 		return errors.New("quotaProviders: entries must not be empty")
+	}
+	for _, provider := range r.OpenWeightProviders {
+		if strings.TrimSpace(provider) == "" {
+			return errors.New("openWeightProviders: entries must not be empty")
+		}
+	}
+	for _, p := range sortedKeys(r.ModelClasses) {
+		if strings.TrimSpace(p) == "" {
+			return errors.New("modelClasses: pattern must not be empty")
+		}
+		if v := r.ModelClasses[p]; v != "open" && v != "proprietary" {
+			return fmt.Errorf("modelClasses.%s: %q is not open or proprietary", p, v)
+		}
+	}
+	for _, p := range sortedKeys(r.Tiers) {
+		if strings.TrimSpace(p) == "" {
+			return errors.New("tiers: pattern must not be empty")
+		}
+		if _, ok := ParseTier(r.Tiers[p]); !ok {
+			return fmt.Errorf("tiers.%s: unknown tier %q", p, r.Tiers[p])
+		}
+	}
+	for _, stage := range sortedKeys(r.MaxTier) {
+		if _, ok := ParseTier(r.MaxTier[stage]); !ok {
+			return fmt.Errorf("maxTier.%s: unknown tier %q", stage, r.MaxTier[stage])
+		}
 	}
 	labels := r.Layered().Categories
 	for _, label := range sortedKeys(r.Categories) {

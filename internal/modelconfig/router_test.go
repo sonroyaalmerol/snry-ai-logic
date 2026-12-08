@@ -83,6 +83,26 @@ func TestDefaultRouterValues(t *testing.T) {
 	}
 }
 
+func TestRouterPolicyDefaultsAndLayering(t *testing.T) {
+	for _, cfg := range []modelconfig.Router{{}, modelconfig.DefaultRouter(), (modelconfig.Router{}).Layered()} {
+		if !reflect.DeepEqual(cfg.OpenWeightOnly(), []string{"opencode-go", "ollama-cloud"}) || cfg.MaxTierFor("execute") != modelconfig.TierStandard || cfg.MaxTierFor("discover") != modelconfig.TierStandard || cfg.MaxTierFor("review") != modelconfig.TierFrontier {
+			t.Fatalf("unexpected default policy: %+v", cfg)
+		}
+	}
+	cfg := modelconfig.Router{OpenWeightProviders: []string{}, MaxTier: map[string]string{"execute": " Light "}}.Layered()
+	if ok, _ := cfg.Eligible("opencode-go/grok-4.7"); !ok || cfg.OpenWeightProviders == nil || cfg.MaxTierFor("execute") != modelconfig.TierLight || cfg.MaxTierFor("discover") != modelconfig.TierStandard {
+		t.Fatalf("unexpected layered policy: %+v", cfg)
+	}
+	cfg.MaxTier[modelconfig.DefaultStage] = "LIGHT"
+	if got := cfg.MaxTierFor("review"); got.String() != "light" {
+		t.Fatalf("default ceiling = %s", got)
+	}
+	cfg.MaxTier["review"] = "bad"
+	if got := cfg.MaxTierFor("review"); got != modelconfig.TierFrontier {
+		t.Fatalf("invalid ceiling = %s", got)
+	}
+}
+
 func TestDefaultRouterJSONRoundTrip(t *testing.T) {
 	raw, err := json.Marshal(modelconfig.DefaultRouter())
 	if err != nil {
@@ -267,6 +287,12 @@ func TestLoadRouterErrors(t *testing.T) {
 		{name: "negative shadow price", file: `{"router":{"decider":"zai/x","quotaShadowPrice":-1}}`, wantErr: `mwp-models.json: router: quotaShadowPrice: -1 is outside its range`},
 		{name: "negative maxClassifyChars", file: `{"router":{"decider":"zai/x","maxClassifyChars":-1}}`, wantErr: `mwp-models.json: router: maxClassifyChars: -1 is negative`},
 		{name: "negative staleDays", file: `{"router":{"decider":"zai/x","staleDays":-3}}`, wantErr: `mwp-models.json: router: staleDays: -3 is negative`},
+		{name: "empty open-weight provider", file: `{"router":{"openWeightProviders":[""]}}`, wantErr: `openWeightProviders: entries must not be empty`},
+		{name: "empty class pattern", file: `{"router":{"modelClasses":{"":"open"}}}`, wantErr: `modelClasses: pattern must not be empty`},
+		{name: "bad class", file: `{"router":{"modelClasses":{"foo/*":"other"}}}`, wantErr: `modelClasses.foo/*: "other" is not open or proprietary`},
+		{name: "empty tier pattern", file: `{"router":{"tiers":{"":"light"}}}`, wantErr: `tiers: pattern must not be empty`},
+		{name: "bad tier", file: `{"router":{"tiers":{"*":"other"}}}`, wantErr: `tiers.*: unknown tier "other"`},
+		{name: "bad ceiling", file: `{"router":{"maxTier":{"execute":"other"}}}`, wantErr: `maxTier.execute: unknown tier "other"`},
 		{name: "empty quota provider", file: `{"router":{"decider":"zai/x","quotaProviders":["antigravity",""]}}`, wantErr: `mwp-models.json: router: quotaProviders: entries must not be empty`},
 		{name: "negative category weight", file: `{"router":{"decider":"zai/x","categories":{"coding":{"coding":-0.8,"agentic_coding":1.8}}}}`, wantErr: `mwp-models.json: router: categories.coding.coding: -0.8 is negative or not finite`},
 		{name: "score override key without a provider", file: `{"router":{"decider":"zai/x","scoreOverrides":{"glm-5.4":{"coding":80}}}}`, wantErr: `mwp-models.json: router: scoreOverrides: must be provider/id with both parts non-empty`},

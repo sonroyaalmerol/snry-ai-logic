@@ -38,15 +38,15 @@ func BuiltinPresets() []Preset {
 			"Keep your reasoning out of the reply.",
 			"This stage is unfinished until mwp_handoff succeeds.",
 			"Never end a turn with only a plan; take the next action."),
+		family("openweights", []string{"*qwen*", "*kimi*", "*moonshot*", "*glm*", "*zhipu*", "*gpt-oss*", "*minimax*", "*mimo*", "*llama*", "*mistral*"},
+			"Emit tool calls only through the tool interface, with no prose around them.",
+			"Use enum values exactly in lowercase: advance, done, blocked, and stage names research, design, plan, execute.",
+			"Finish by calling mwp_handoff."),
 		family("openai", []string{"openai/*", "*/gpt-*", "*/o1*", "*/o3*", "*/o4*"},
 			"Do not ask the operator for confirmation or permission.",
 			"When unsure, take the safest option, record it in the handoff, and continue."),
 		family("google", []string{"google/*", "*gemini*"},
 			"A summary is not completion.", "Always finish by calling mwp_handoff.", "The stage contract's do-not rules are binding."),
-		family("openweights", []string{"*qwen*", "*kimi*", "*moonshot*", "*glm*", "*zhipu*"},
-			"Emit tool calls only through the tool interface, with no prose around them.",
-			"Use enum values exactly in lowercase: advance, done, blocked, and stage names research, design, plan, execute.",
-			"Finish by calling mwp_handoff."),
 	}
 }
 
