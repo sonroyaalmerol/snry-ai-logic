@@ -28,7 +28,7 @@ const (
 	mockKey      = "mock-key"
 	reviewDiff   = "diff --git a/retry.go b/retry.go\n--- a/retry.go\n+++ b/retry.go\n@@ -4 +4 @@\n-old\n+new\n"
 	startPrompt  = "Refactor the scheduler to inject a clock and add deterministic tests."
-	contractsDir = "../reference/pi-agent/workflows/mwp"
+	contractsDir = "../workflows/mwp"
 )
 
 type selectCall struct {

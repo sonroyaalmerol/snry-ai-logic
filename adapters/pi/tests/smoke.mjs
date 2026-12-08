@@ -50,14 +50,14 @@ const tool = (id, name, args) => chunk({ role: "assistant", tool_calls: [{ index
 const finish = (reason) => ({ ...chunk({}, reason), usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } });
 const scripts = {
 	normal: [
-		[tool("call_1", "read", { path: "BRIEF.md" }), finish("tool_calls")],
+		[tool("call_1", "read", { path: "README.md" }), finish("tool_calls")],
 		[tool("call_2", "mwp_handoff", { markdown: "# Findings\nNothing yet.", outcome: "advance" }), finish("tool_calls")],
 		[text("Explored."), finish("stop")],
 		[text("Still exploring."), finish("stop")],
 		[text("Nothing more."), finish("stop")],
 	],
 	crash: [
-		[tool("call_1", "read", { path: "BRIEF.md" }), finish("tool_calls")],
+		[tool("call_1", "read", { path: "README.md" }), finish("tool_calls")],
 		[text("Explored."), finish("stop")],
 		[text("Hello back."), finish("stop")],
 	],

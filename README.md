@@ -4,9 +4,7 @@ Go core for the MWP workflow (Research → Design → Plan → Execute) that use
 four Pi extensions under `~/.pi/agent/extensions`. The orchestration, the model and
 quota policy, the worker processes and the compaction policy are harness-independent
 Go; Pi is one adapter, a thin TypeScript extension that talks to the core over
-JSON-RPC. `reference/pi-agent/` is the read-only snapshot of the sources this was
-ported from, and `docs/guardrails-mapping.md` maps every assertion of the original
-`guardrails.mjs` to a Go test.
+JSON-RPC.
 
 Behavior is preserved exactly: the workflow is fully autonomous, the only operator
 dialog is the model replacement picker, failed model requests are never retried
@@ -33,9 +31,7 @@ ids the original extensions used (see [Model configuration](#model-configuration
 | `rpc/` | NDJSON JSON-RPC 2.0 `Conn`, the `Server` the adapter calls, and `RemoteHost`, which implements `ports.Host` by calling back into the adapter. `rpc/rpctest` is a Go fake adapter for tests. |
 | `cmd/snry-mwp/` | The binary: `serve`, `describe [--agent-dir DIR]`, `scout files`, `scout search`, `scout read`, `router import`, `router refresh`, `version`. |
 | `adapters/pi/` | The Pi adapter: `index.ts` (events, tools, commands, host callbacks; runs `snry-mwp describe --agent-dir <agentDir>` once at load), `scout.ts` (the three scout tools for spawned scout processes), `bin.ts` (binary lookup), `package.json`, tests. |
-| `workflows/mwp/` | The stage contracts: `CONTEXT.md`, `stages/*/CONTEXT.md`, `workers/{discover,review}.md`. They name no models; apart from the sentences that used to name models they are byte-identical to the snapshot. |
-| `reference/pi-agent/` | Read-only snapshot of `~/.pi/agent` sources. Never edit; never executed. |
-| `docs/guardrails-mapping.md` | `guardrails.mjs` line → Go test. |
+| `workflows/mwp/` | The stage contracts: `CONTEXT.md`, `stages/*/CONTEXT.md`, `workers/{discover,review}.md`. They name no models. |
 
 ## How a run goes
 
@@ -345,10 +341,7 @@ go test ./...
 
 The Go tests use temporary agent and project directories, the fake host, an
 `httptest` quota server and a scripted runner, plus real `git` and `sh` where process
-behavior matters. The `engine` tests copy the contracts from
-`reference/pi-agent/workflows/mwp`, so `reference/` must be present (the checkout's
-`workflows/mwp/` differs from the snapshot only in the sentences that no longer name
-models). Custom model configurations are covered by the tests in `modelconfig`,
+behavior matters. The `engine` tests copy the contracts from `workflows/mwp`. Custom model configurations are covered by the tests in `modelconfig`,
 `routing`, `compaction`, `workflow`, `worker`, `engine`, `rpc` and `cmd/snry-mwp`.
 They need no network, no `pi`, no `agy` and no provider credentials.
 
@@ -374,70 +367,22 @@ adapter, binary and contracts, and takes `<agentDir>/auth.json` and
 `MWP_TEST_COMPACTION=1`, `MWP_TEST_FULL_FOLLOWUP=1` and `MWP_EXPECT_IMPLEMENTER`
 select the scenarios. It was not run as part of the port.
 
-## Cutover
+## Installation
 
-Documented only. Nothing below has been performed; `~/.pi/agent` is untouched until
-these steps are run by hand, with no MWP stage session open in any running Pi
-(`grep -L '"completed"' ~/.pi/agent/workflows/mwp/runs/*/state.json` lists runs that
-never completed; check that none of them is still active). Running Pi sessions keep
-the old extensions loaded until they restart or `/reload`.
+The adapter is installed as an extension directory linked to this checkout, and the
+contracts under `~/.pi/agent/workflows/mwp` are copies of `workflows/mwp/`:
 
-1. Re-diff the live sources against the snapshot. Each command must print nothing;
-   if one does, port the change first and refresh `reference/` in its own commit.
+```bash
+go build -o bin/snry-mwp ./cmd/snry-mwp
+ln -s ~/snry-ai-logic/adapters/pi ~/.pi/agent/extensions/snry-mwp-pi
+cp -r ~/snry-ai-logic/workflows/mwp/{CONTEXT.md,stages,workers} ~/.pi/agent/workflows/mwp/
+```
 
-   ```bash
-   cd ~/snry-ai-logic
-   diff -u reference/pi-agent/AGENTS.md ~/.pi/agent/AGENTS.md
-   EX="--exclude=node_modules --exclude=dist --exclude=*.log --exclude=package-lock.json --exclude=pnpm-lock.yaml --exclude=bun.lockb --exclude=__pycache__"
-   for name in mwp-sessions agy-worker model-availability dedicated-compaction; do
-     diff -r $EX "reference/pi-agent/extensions/$name" ~/.pi/agent/extensions/"$name"
-   done
-   diff -r $EX --exclude=runs reference/pi-agent/workflows/mwp ~/.pi/agent/workflows/mwp
-   ```
-
-   All five diffs were empty when this document was written.
-
-2. Disable the four extensions. They are auto-discovered directories; move them out
-   of `~/.pi/agent/extensions/`:
-
-   ```bash
-   mkdir -p ~/.pi/agent/disabled-extensions
-   for name in mwp-sessions agy-worker model-availability dedicated-compaction; do
-     mv ~/.pi/agent/extensions/"$name" ~/.pi/agent/disabled-extensions/"$name"
-   done
-   ```
-
-3. Install the adapter. Either link it as an extension directory, which is what
-   `live.py` does:
-
-   ```bash
-   go build -o bin/snry-mwp ./cmd/snry-mwp
-   ln -s ~/snry-ai-logic/adapters/pi ~/.pi/agent/extensions/snry-mwp-pi
-   ```
-
-   or declare it as a local package, which records it in `~/.pi/agent/settings.json`:
-
-   ```bash
-   pi install ~/snry-ai-logic/adapters/pi
-   ```
-
-   If the binary is not at `bin/snry-mwp` next to the adapter, export `SNRY_MWP_BIN`.
-
-4. Copy the contracts. They differ from the snapshot only in the sentences that no
-   longer name models, so this only makes the checkout the source; `runs/` stays in
-   place, and `state.json`, `mwp-<role>-replacement.json` and the log locations are
-   unchanged. The core uses the same models as the old extensions by default; write
-   `~/.pi/agent/mwp-models.json` first only to change them:
-
-   ```bash
-   cp -r ~/snry-ai-logic/workflows/mwp/{CONTEXT.md,stages,workers} ~/.pi/agent/workflows/mwp/
-   ```
-
-5. Verify. `go test ./...` and `node adapters/pi/tests/smoke.mjs` must pass; then
-   start `pi`, confirm `/mwp-workers`, `/model-replacement-clear` and the other
-   commands are listed, and run `python3 adapters/pi/tests/live.py` from this repo
-   against real providers. `~/.pi/agent/workflows/mwp/tests/guardrails.mjs` no
-   longer applies once the old extensions are gone.
+`pi install ~/snry-ai-logic/adapters/pi` works as well and records the package in
+`~/.pi/agent/settings.json`. If the binary is not at `bin/snry-mwp` next to the
+adapter, export `SNRY_MWP_BIN`. Write `~/.pi/agent/mwp-models.json` only to change the
+default models. After changing the contracts here, copy them again; running Pi
+sessions pick up adapter changes on restart or `/reload`.
 
 ## Rollback
 
@@ -448,14 +393,14 @@ for name in mwp-sessions agy-worker model-availability dedicated-compaction; do
 done
 ```
 
-The contracts need no restore when step 1 was clean; the old extensions ignore
+The old extensions are kept in `~/.pi/agent/disabled-extensions`. They ignore
 `mwp-models.json` and keep their hardcoded models. Runtime state is compatible in
 both directions, so a run started under the adapter continues under the old
 extensions after a restart, and the reverse.
 
 ## Constraints
 
-- Never write to `~/.pi/agent`, `~/pbs-plus` or `reference/` from this repository.
+- Never write to `~/.pi/agent` or `~/pbs-plus` from this repository.
 - Go: tabs, no comments, standard library only, no `require` in `go.mod`.
 - Do not change a policy, string, default model id or timeout; the tests assert them
   byte-for-byte. Model ids live in `modelconfig.Default()` only: everywhere else,
