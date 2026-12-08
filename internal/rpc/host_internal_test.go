@@ -2,9 +2,13 @@ package rpc
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"testing"
 	"time"
+
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 )
 
 func TestRemoteCallsAreBoundedWhenThePeerStaysSilent(t *testing.T) {
@@ -43,5 +47,36 @@ func TestRemoteCallsAreBoundedWhenThePeerStaysSilent(t *testing.T) {
 		if elapsed := time.Since(start); elapsed > 2*time.Second {
 			t.Fatalf("%s took %v", check.name, elapsed)
 		}
+	}
+}
+
+func TestNewSessionDropsSetupWhenTheCallFails(t *testing.T) {
+	coreIn, peerOut := io.Pipe()
+	peerIn, coreOut := io.Pipe()
+	core := NewConn(coreIn, coreOut)
+	peer := NewConn(peerIn, peerOut)
+	peer.SetHandler(func(context.Context, string, json.RawMessage) (any, error) {
+		return nil, errors.New("adapter is gone")
+	})
+	go func() { _ = core.Serve(context.Background()) }()
+	go func() { _ = peer.Serve(context.Background()) }()
+	t.Cleanup(func() {
+		core.Close()
+		peer.Close()
+		_ = coreIn.Close()
+		_ = coreOut.Close()
+		_ = peerIn.Close()
+		_ = peerOut.Close()
+	})
+	host := newRemoteHost(core)
+	ran := false
+	_, err := host.Session().NewSession(context.Background(), ports.NewSessionSpec{Setup: func(string) error { ran = true; return nil }})
+	if err == nil || err.Error() != "adapter is gone" || ran {
+		t.Fatalf("newSession = %v (setup ran: %v)", err, ran)
+	}
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	if len(host.setups) != 0 {
+		t.Fatalf("setups = %d, want the failed call's closure dropped", len(host.setups))
 	}
 }

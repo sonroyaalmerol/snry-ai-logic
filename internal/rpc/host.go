@@ -106,6 +106,15 @@ func (h *RemoteHost) runSetup(id, sessionID string) error {
 	return setup(sessionID)
 }
 
+func (h *RemoteHost) dropSetup(id string) {
+	if id == "" {
+		return
+	}
+	h.mu.Lock()
+	delete(h.setups, id)
+	h.mu.Unlock()
+}
+
 func (h *RemoteHost) call(ctx context.Context, method string, params any, result any) error {
 	token := tokenFrom(ctx)
 	if token == "" {
@@ -318,6 +327,7 @@ func (s *remoteSession) NewSession(ctx context.Context, spec ports.NewSessionSpe
 	}
 	var res SessionNewSessionResult
 	if err := s.call(ctx, MethodSessionNewSession, &p, &res); err != nil {
+		s.dropSetup(p.SetupID)
 		return false, err
 	}
 	return res.Cancelled, nil
