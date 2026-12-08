@@ -78,6 +78,11 @@ var (
 
 func NewEngine(ctx context.Context, opts Options) (*Host, error) {
 	opts = opts.withDefaults()
+	root, _ := RepoRoot(ctx, opts.Cwd, opts.Runner)
+	return newEngine(opts, root)
+}
+
+func newEngine(opts Options, root string) (*Host, error) {
 	if strings.TrimSpace(opts.StateDir) == "" {
 		return nil, ErrNoStateDir
 	}
@@ -85,7 +90,6 @@ func NewEngine(ctx context.Context, opts Options) (*Host, error) {
 	if err != nil {
 		return nil, err
 	}
-	root, _ := RepoRoot(ctx, opts.Cwd, opts.Runner)
 	path := sessionPath(opts.StateDir, root)
 	st, found, err := loadSessionFile(path)
 	if err != nil {
