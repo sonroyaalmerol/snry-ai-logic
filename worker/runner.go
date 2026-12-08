@@ -55,6 +55,7 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 
 	cmd := exec.Command(name, args...)
 	cmd.Dir = opts.Cwd
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if r.Env != nil {
 		cmd.Env = r.Env
 	}
@@ -87,11 +88,11 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 		select {
 		case <-runCtx.Done():
 			state.markKilled()
-			_ = cmd.Process.Signal(syscall.SIGTERM)
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
 			select {
 			case <-reaped:
 			case <-time.After(forceKillDelay):
-				_ = cmd.Process.Kill()
+				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			}
 		case <-reaped:
 		}

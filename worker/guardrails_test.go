@@ -175,6 +175,16 @@ func TestGuardrails_ExecStream(t *testing.T) {
 		t.Fatalf("kill took %s", elapsed)
 	}
 
+	started = time.Now()
+	forked, err := runner.Run(ctx, "sh", []string{"-c", "sleep 5; :"}, worker.RunOpts{Cwd: t.TempDir(), Timeout: 200 * time.Millisecond, MaxBuffer: 1024}, nil)
+	must(t, err)
+	if !forked.Killed || forked.Code == 0 {
+		t.Fatalf("a forked child must not outlive the timeout: %+v, want killed with nonzero code", forked)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("process group kill took %s", elapsed)
+	}
+
 	var tail []string
 	truncated, err := runner.Run(ctx, "sh", []string{"-c", "head -c 20000 /dev/zero | tr '\\0' 'a'; echo; echo err >&2"}, worker.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, MaxBuffer: 1024}, func(line string) {
 		tail = append(tail, line)
@@ -798,6 +808,16 @@ func TestGuardrails_ExecIdleTimeout(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 3*time.Second {
 		t.Fatalf("idle kill took %s", elapsed)
+	}
+
+	started = time.Now()
+	forkedStall, err := runner.Run(ctx, "sh", []string{"-c", "echo start; sleep 5; :"}, worker.RunOpts{Cwd: t.TempDir(), Timeout: 10 * time.Second, Idle: 300 * time.Millisecond, MaxBuffer: 1024}, nil)
+	must(t, err)
+	if !forkedStall.Killed || forkedStall.Code == 0 {
+		t.Fatalf("a forked child must not outlive the idle window: %+v, want killed with nonzero code", forkedStall)
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("idle process group kill took %s", elapsed)
 	}
 
 	started = time.Now()
