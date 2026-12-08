@@ -21,13 +21,15 @@ import (
 )
 
 const (
-	defaultProvider = "antigravity"
-	defaultModel    = "gemini"
+	defaultModel = "gemini"
 
 	logPrefix = "snry-mwp: %s: %s\n"
 )
 
-var ErrUnsupported = errors.New("model completion and API keys are not available on the agy host; the agy CLI runs the model")
+var (
+	ErrUnsupported   = errors.New("model completion and API keys are not available on the agy host; the agy CLI runs the model")
+	ErrNoPiInventory = errors.New("the agy host has no Pi model inventory; Pi lists its own models")
+)
 
 type Options struct {
 	StateDir  string
@@ -161,22 +163,18 @@ func (h *Host) persistError(err error) {
 }
 
 func primaryModel(cfg modelconfig.Config, getenv func(string) string) ports.Current {
-	provider := cfg.Antigravity.Provider
-	if provider == "" {
-		provider = defaultProvider
-	}
 	id := ""
 	if getenv != nil {
 		id = strings.TrimSpace(getenv(ModelEnv))
 	}
-	if id == "" && len(cfg.Antigravity.Tiers) > 0 {
-		id = cfg.Antigravity.Tiers[0].Model
+	if id == "" && len(cfg.Antigravity) > 0 {
+		id = cfg.Antigravity[0]
 	}
 	id = stripProvider(id)
 	if id == "" {
 		id = defaultModel
 	}
-	return ports.Current{Provider: provider, ID: id}
+	return ports.Current{Provider: modelconfig.AntigravityProvider, ID: id}
 }
 
 func stripProvider(id string) string {
@@ -254,13 +252,7 @@ func (h *Host) Current() *ports.Current {
 }
 
 func (h *Host) Find(provider, id string) (ports.ModelRef, bool) {
-	h.mu.Lock()
-	providerOf := h.models.Antigravity.Provider
-	h.mu.Unlock()
-	if providerOf == "" {
-		providerOf = defaultProvider
-	}
-	if id == "" || provider != providerOf {
+	if id == "" || provider != modelconfig.AntigravityProvider {
 		return ports.ModelRef{}, false
 	}
 	return ports.ModelRef{Provider: provider, ID: id}, true
@@ -269,7 +261,7 @@ func (h *Host) Find(provider, id string) (ports.ModelRef, bool) {
 func (h *Host) SetModel(model ports.ModelRef) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if model.ID == "" || (h.models.Antigravity.Provider != "" && model.Provider != h.models.Antigravity.Provider) {
+	if model.ID == "" || model.Provider != modelconfig.AntigravityProvider {
 		return false
 	}
 	h.current = ports.Current{Provider: model.Provider, ID: model.ID, Thinking: h.current.Thinking}
@@ -282,26 +274,8 @@ func (h *Host) APIKey(context.Context, string) (string, error) {
 	return "", ErrUnsupported
 }
 
-func (h *Host) Available() []ports.ModelRef {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	provider := h.models.Antigravity.Provider
-	if provider == "" {
-		provider = defaultProvider
-	}
-	var out []ports.ModelRef
-	seen := map[string]bool{}
-	for _, tier := range h.models.Antigravity.Tiers {
-		if tier.Model == "" || seen[tier.Model] {
-			continue
-		}
-		seen[tier.Model] = true
-		out = append(out, ports.ModelRef{Provider: provider, ID: tier.Model})
-	}
-	if !seen[h.current.ID] {
-		out = append(out, h.current.Ref())
-	}
-	return out
+func (h *Host) Available(context.Context) ([]ports.Model, error) {
+	return nil, ErrNoPiInventory
 }
 
 func (h *Host) Complete(context.Context, ports.CompleteRequest) (ports.CompleteResponse, error) {

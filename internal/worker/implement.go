@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
@@ -43,13 +44,13 @@ type ImplementResult struct {
 }
 
 func RunImplementer(ctx context.Context, runner Runner, cfg Config, agentDir, model, prompt, cwd string, feed *Feed) (ImplementResult, error) {
-	if cfg.models().IsAntigravity(model) {
-		return runAntigravityImplementer(ctx, runner, model, prompt, cwd, feed)
+	if modelconfig.IsAntigravity(model) {
+		return runAntigravityImplementer(ctx, runner, modelconfig.AntigravityID(model), prompt, cwd, feed)
 	}
 	return runPiImplementer(ctx, runner, cfg, agentDir, model, prompt, cwd, feed)
 }
 
-func runAntigravityImplementer(ctx context.Context, runner Runner, model, prompt, cwd string, feed *Feed) (ImplementResult, error) {
+func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, cwd string, feed *Feed) (ImplementResult, error) {
 	col := &agyCollector{}
 	var onLine func(string)
 	if feed != nil {
@@ -58,7 +59,7 @@ func runAntigravityImplementer(ctx context.Context, runner Runner, model, prompt
 		onLine = col.line
 	}
 	args := []string{
-		"--model", model[strings.Index(model, "/")+1:],
+		"--model", id,
 		"--dangerously-skip-permissions",
 		"--output-format", "stream-json",
 		"--print-timeout", "2400s",
@@ -154,7 +155,7 @@ type ImplementWorker struct {
 }
 
 func NewImplementWorker(deps Deps) *ImplementWorker {
-	return &ImplementWorker{deps: deps.withWidgets(), skipped: map[string]bool{}}
+	return &ImplementWorker{deps: deps.withDefaults(), skipped: map[string]bool{}}
 }
 
 func (w *ImplementWorker) skipSet() map[string]bool {
@@ -206,14 +207,16 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		plan = string(planBytes)
 	}
 	skipped := w.skipSet()
-	cfg := w.deps.Config.models()
+	cfg := w.deps.Config.Models
+	inv := w.deps.inventory(ctx)
 	prompt := router.ImplementerPrompt(string(taskBytes), plan, params.Prompt)
+	chain, _ := inv.ImplementerCandidates(cfg.Implementers)
 	pick := router.PickOptions{}
 	var routed routeTask
 	var decision router.Decision
 	if w.deps.routingEnabled() {
 		brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
-		routed = w.deps.routeTask(params.RunID, RouterStageExecute, brief, cfg.Implementers)
+		routed = w.deps.routeTask(params.RunID, RouterStageExecute, brief, chain)
 		pick = router.PickOptions{
 			Stage:  RouterStageExecute,
 			Prompt: brief,
@@ -224,7 +227,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			},
 		}
 	}
-	choice, err := router.PickImplementerWith(ctx, cfg, host.Models(), w.deps.Doer, w.deps.Endpoints, skipped, w.geminiCheck, pick)
+	choice, err := router.PickImplementerWith(ctx, cfg, inv, host.Models(), w.deps.Doer, w.deps.Endpoints, skipped, w.geminiCheck, pick)
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -240,17 +243,23 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		}, nil
 	}
 	model := choice.Model
+	picked := choice.Notes[len(decision.Notes):]
 	var routerNotes []string
 	suffix := ""
 	if routed.key != "" {
 		routed.record(w.deps, model)
-		routerNotes = append(routed.notes(decision), choice.Notes[len(decision.Notes):]...)
+		routerNotes = append(routed.notes(decision), picked...)
 		suffix = routerSuffix(routerNotes)
 	}
 	logPath := filepath.Join(run, "04_execute", "output", fmt.Sprintf(ImplementLogFmt, time.Now().UnixMilli()))
 	feed := CreateFeed(host.UI(), w.deps.Widgets, fmt.Sprintf(ImplementerFeedLabelFmt, model), logPath, onUpdate)
 	for _, note := range routerNotes {
 		feed.Add(note)
+	}
+	if routed.key == "" {
+		for _, note := range picked {
+			feed.Add(note)
+		}
 	}
 	result, runErr := RunImplementer(ctx, runner, w.deps.Config, store.AgentDir, model, prompt, cwd, feed)
 	feed.Finish(FeedDone)
@@ -268,6 +277,8 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	details := map[string]any{"model": model, "edits": result.Edits}
 	if routed.key != "" {
 		details["router"] = routerNotes
+	} else if len(picked) > 0 {
+		details["notes"] = picked
 	}
 	if !result.OK {
 		if ctx.Err() == nil && !result.Killed && implementerQuotaRe.MatchString(result.Error) {

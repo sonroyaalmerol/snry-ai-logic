@@ -39,7 +39,7 @@ func TestStartOpensResearchStage(t *testing.T) {
 	if saved.SessionID != st.SessionID || saved.Cwd != f.repo || len(saved.SessionID) != 16 {
 		t.Fatalf("session file = %+v", saved)
 	}
-	if got := entries(saved, workflow.MarkerType); len(got) != 1 || got[0] != fmt.Sprintf(`{"id":%q,"stage":0,"primary":{"provider":"antigravity","id":"gemini-4-hydrogen-low"}}`, id) {
+	if got := entries(saved, workflow.MarkerType); len(got) != 1 || got[0] != fmt.Sprintf(`{"id":%q,"stage":0,"primary":{"provider":"antigravity","id":"gemini"}}`, id) {
 		t.Fatalf("marker entries = %s", got)
 	}
 	if got := entries(saved, workflow.StageStartedType); len(got) != 1 || got[0] != fmt.Sprintf(`{"id":%q,"stage":0}`, id) {
@@ -133,7 +133,7 @@ func TestHandoffAdvanceStartsDesign(t *testing.T) {
 		t.Fatalf("advance.lock must be released: %v", err)
 	}
 	saved := f.saved(host)
-	if got := entries(saved, workflow.MarkerType); len(got) != 1 || got[0] != fmt.Sprintf(`{"id":%q,"stage":1,"primary":{"provider":"antigravity","id":"gemini-4-hydrogen-low"}}`, id) {
+	if got := entries(saved, workflow.MarkerType); len(got) != 1 || got[0] != fmt.Sprintf(`{"id":%q,"stage":1,"primary":{"provider":"antigravity","id":"gemini"}}`, id) {
 		t.Fatalf("marker entries after advance = %s", got)
 	}
 	if got := entries(saved, workflow.WorkerReceiptType); len(got) != 0 {
@@ -362,7 +362,7 @@ func (e *fakeExecutor) RunCommand(_ context.Context, name, args string) error {
 }
 
 func TestHandlerListsEngineTools(t *testing.T) {
-	models := modelconfig.Default()
+	models := modelconfig.Config{}
 	desc := engine.Describe(models)
 	f := newFixture(t)
 	host, _ := f.start()
@@ -393,7 +393,7 @@ func TestHandlerListsEngineTools(t *testing.T) {
 func TestHandlerCallGateRewriteAndErrors(t *testing.T) {
 	f := newFixture(t)
 	host, _ := f.start()
-	ex := &fakeExecutor{desc: engine.Describe(modelconfig.Default()), block: &workflow.Block{Block: true, Reason: "not here"}}
+	ex := &fakeExecutor{desc: engine.Describe(modelconfig.Config{}), block: &workflow.Block{Block: true, Reason: "not here"}}
 	h := agyhost.NewHandler(host, ex)
 	progress := []string{}
 	res, err := h.Call(f.ctx, "mwp_start", nil, func(text string) { progress = append(progress, text) })
@@ -460,7 +460,7 @@ func TestHandlerCallGateRewriteAndErrors(t *testing.T) {
 func TestHandlerDrainsAfterTerminate(t *testing.T) {
 	f := newFixture(t)
 	host, _ := f.start()
-	ex := &fakeExecutor{desc: engine.Describe(modelconfig.Default()), result: engine.ToolResult{Text: "Switching now.", Terminate: true}}
+	ex := &fakeExecutor{desc: engine.Describe(modelconfig.Config{}), result: engine.ToolResult{Text: "Switching now.", Terminate: true}}
 	ex.settle = func() {
 		host.Session().SendUserMessage("/mwp-next --auto", ports.SendOpts{ExpandTemplates: true})
 		host.Notify(ports.LevelInfo, "Switching to Design as requested.")

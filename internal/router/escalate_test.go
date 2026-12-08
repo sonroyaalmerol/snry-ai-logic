@@ -15,7 +15,7 @@ func stepPtr(v float64) *float64 {
 
 func TestEscalatorRaisesTheFloorAndExcludesPriorModels(t *testing.T) {
 	esc := NewEscalator()
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	keys := []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"}
 	key := TaskKey("run-1", "execute", "Fix the parser")
 
@@ -78,7 +78,7 @@ func TestEscalatorRaisesTheFloorAndExcludesPriorModels(t *testing.T) {
 
 func TestEscalatorFloorRespectsCustomStepAndFloor(t *testing.T) {
 	esc := NewEscalator()
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	cfg.RetryFloorStep = new(0.05)
 	cfg.Floor = map[string]float64{"execute": 0.8, "discover": 0.1}
 	key := TaskKey("", "execute", "x")
@@ -93,7 +93,7 @@ func TestEscalatorFloorRespectsCustomStepAndFloor(t *testing.T) {
 		t.Fatalf("discover floor = %+v", out.Floor)
 	}
 
-	zero := modelconfig.DefaultRouter()
+	zero := testRouter()
 	zero.RetryFloorStep = new(float64(0))
 	key = TaskKey("", "review", "y")
 	esc.Record(key, "a/b")
@@ -111,7 +111,7 @@ func TestEscalatorFloorRespectsCustomStepAndFloor(t *testing.T) {
 
 func TestEscalatorNilAndBounded(t *testing.T) {
 	var nilEsc *Escalator
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	keys := []string{"a/b"}
 	out, exclude, attempts := nilEsc.Prepare(cfg, TaskKey("r", "s", "p"), "s", keys)
 	if attempts != 0 || exclude != nil || out.FloorFor("s") != 0.35 {
@@ -173,7 +173,7 @@ func TestTaskKeyNormalizesThePrompt(t *testing.T) {
 	if TaskKey("", "execute", "a") == TaskKey("r", "execute", "a") || len(TaskKey("r", "execute", "a")) != 32 {
 		t.Fatal("an empty run id is still part of the key")
 	}
-	if TaskKey("r", "execute", "a") == cacheKey(modelconfig.DefaultRouter(), "execute", "a") {
+	if TaskKey("r", "execute", "a") == cacheKey(testRouter(), "execute", "a") {
 		t.Fatal("task keys and classifier cache keys must not collide")
 	}
 }

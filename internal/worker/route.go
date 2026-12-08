@@ -26,11 +26,15 @@ type routeTask struct {
 }
 
 func (d Deps) routingEnabled() bool {
-	return d.Escalator != nil && d.Config.models().RouterConfig().Enabled
+	return d.Escalator != nil && d.Config.Models.RouterConfig().Enabled
+}
+
+func (d Deps) reviewRoutingEnabled() bool {
+	return d.routingEnabled() || d.Escalator != nil && d.Config.Models.RouterConfig().Decider != ""
 }
 
 func (d Deps) routeTask(runID, stage, prompt string, keys []string) routeTask {
-	cfg := d.Config.models().RouterConfig()
+	cfg := d.Config.Models.RouterConfig()
 	task := routeTask{stage: stage, key: router.TaskKey(runID, stage, prompt)}
 	task.raised, task.exclude, task.attempts = d.Escalator.Prepare(cfg, task.key, stage, keys)
 	return task

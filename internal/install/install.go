@@ -36,7 +36,6 @@ type Op struct {
 	Target string
 	Asset  string
 	Data   []byte
-	Keep   bool
 }
 
 type Env struct {
@@ -51,9 +50,8 @@ type Env struct {
 }
 
 type Options struct {
-	Force       bool
-	DryRun      bool
-	WriteModels bool
+	Force  bool
+	DryRun bool
 }
 
 type Action string
@@ -190,7 +188,7 @@ func Uninstall(t Target, env Env, opts Options) (Result, error) {
 			switch {
 			case op.Kind == OpLink:
 				links = append(links, Link{Path: op.Path, Target: op.Target})
-			case !op.Keep:
+			default:
 				files = append(files, op.Path)
 			}
 		}
@@ -298,14 +296,11 @@ func applyFile(op Op, env Env, dry bool) (Line, bool, []string, error) {
 		return Line{}, false, nil, err
 	}
 	line := Line{Path: op.Path}
-	mine := !op.Keep
+	mine := true
 	info, err := os.Lstat(op.Path)
 	switch {
 	case err == nil && info.IsDir():
 		return Line{}, false, nil, fmt.Errorf("%s is a directory", op.Path)
-	case err == nil && op.Keep:
-		line.Action = ActionKeep
-		return line, false, nil, nil
 	case err == nil:
 		same := src.matches(op.Path, info)
 		if same {

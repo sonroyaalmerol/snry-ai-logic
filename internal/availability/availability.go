@@ -184,6 +184,18 @@ func (c *providerCache) probe(ctx context.Context, provider string, route Route)
 	return avail, err
 }
 
+func Shared(check func(ctx context.Context) (Availability, error)) func(ctx context.Context) (Availability, error) {
+	var (
+		once  sync.Once
+		avail Availability
+		err   error
+	)
+	return func(ctx context.Context) (Availability, error) {
+		once.Do(func() { avail, err = check(ctx) })
+		return avail, err
+	}
+}
+
 func ModelCandidates(models ports.Models, doer Doer, endpoints Endpoints, keys []string) []Candidate {
 	cache := &providerCache{
 		models:    models,
@@ -223,7 +235,7 @@ func ModelCandidates(models ports.Models, doer Doer, endpoints Endpoints, keys [
 				}
 				route, ok := RouteForProvider(provider)
 				if !ok {
-					return Availability{Status: StatusUnknown, Detail: DetailQuotaMeterUnavailable}, nil
+					return Availability{Status: StatusReady, Detail: DetailQuotaUnmetered}, nil
 				}
 				return cache.probe(ctx, provider, route)
 			},
@@ -232,11 +244,10 @@ func ModelCandidates(models ports.Models, doer Doer, endpoints Endpoints, keys [
 	return out
 }
 
-func PrimaryCandidateKeys(available []ports.ModelRef, original, current string, preferences []string) []string {
+func PrimaryCandidateKeys(available []string, original, current string, preferences []string) []string {
 	var uniqueAvail []string
 	hasKey := make(map[string]bool, len(available))
-	for _, m := range available {
-		k := m.Key()
+	for _, k := range available {
 		if !hasKey[k] {
 			hasKey[k] = true
 			uniqueAvail = append(uniqueAvail, k)
@@ -262,12 +273,16 @@ func PrimaryCandidateKeys(available []ports.ModelRef, original, current string, 
 	return keys
 }
 
-func PrimaryCandidates(models ports.Models, doer Doer, endpoints Endpoints, original, current string, preferences []string) []Candidate {
-	var avail []ports.ModelRef
+func PrimaryCandidates(ctx context.Context, models ports.Models, doer Doer, endpoints Endpoints, original, current string, preferences []string) ([]Candidate, error) {
+	var avail []string
 	if models != nil {
-		avail = models.Available()
+		listed, err := models.Available(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", DetailModelsUnavailable, err)
+		}
+		avail = ports.Keys(listed)
 	}
-	return ModelCandidates(models, doer, endpoints, PrimaryCandidateKeys(avail, original, current, preferences))
+	return ModelCandidates(models, doer, endpoints, PrimaryCandidateKeys(avail, original, current, preferences)), nil
 }
 
 func ChooseReplacement(

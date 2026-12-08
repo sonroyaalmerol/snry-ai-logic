@@ -39,7 +39,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	}
 	switch ev.ToolName {
 	case "agy_worker":
-		return bindStageWorker(marker, ev.Input, e.cfg.Models.IsReviewTier)
+		return bindStageWorker(marker, ev.Input)
 	case "implement_worker":
 		if marker.Stage != workflow.StageExecute {
 			return &workflow.Block{Block: true, Reason: workflow.ErrImplementWorkerStage}, nil
@@ -80,7 +80,7 @@ func cloneInput(input map[string]any) map[string]any {
 	return out
 }
 
-func bindStageWorker(marker ports.Marker, input map[string]any, isReviewTier func(string) bool) (*workflow.Block, map[string]any) {
+func bindStageWorker(marker ports.Marker, input map[string]any) (*workflow.Block, map[string]any) {
 	var params workflow.WorkerParams
 	if _, present := input["stage"]; present {
 		stage, _ := input["stage"].(string)
@@ -104,7 +104,7 @@ func bindStageWorker(marker ports.Marker, input map[string]any, isReviewTier fun
 		}
 		params.ReviewPaths = paths
 	}
-	if block := workflow.BindStageWorker(marker, &params, isReviewTier); block != nil {
+	if block := workflow.BindStageWorker(marker, &params); block != nil {
 		return block, nil
 	}
 	out := cloneInput(input)

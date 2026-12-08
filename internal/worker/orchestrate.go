@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/inventory"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
@@ -36,19 +38,15 @@ type Config struct {
 	Models          modelconfig.Config
 }
 
-func (c Config) models() modelconfig.Config {
-	return c.Models.OrDefault()
-}
-
 type Deps struct {
-	Host      ports.Host
-	Runner    Runner
-	Doer      availability.Doer
-	Endpoints availability.Endpoints
-	Store     workflow.Store
-	Config    Config
-	Widgets   *Widgets
-
+	Host       ports.Host
+	Runner     Runner
+	Agy        *availability.AgyCatalog
+	Doer       availability.Doer
+	Endpoints  availability.Endpoints
+	Store      workflow.Store
+	Config     Config
+	Widgets    *Widgets
 	Escalator  *router.Escalator
 	Classifier *router.Classifier
 }
@@ -74,14 +72,51 @@ type AgyWorker struct {
 }
 
 func NewAgyWorker(deps Deps) *AgyWorker {
-	return &AgyWorker{deps: deps.withWidgets(), awaiting: map[availability.Role]bool{}}
+	return &AgyWorker{deps: deps.withDefaults(), awaiting: map[availability.Role]bool{}}
 }
 
-func (d Deps) withWidgets() Deps {
+func (d Deps) withDefaults() Deps {
 	if d.Widgets == nil {
 		d.Widgets = DefaultWidgets
 	}
+	if d.Agy == nil {
+		d.Agy = NewAgyCatalog(d.Runner)
+	}
 	return d
+}
+
+func NewAgyCatalog(runner Runner) *availability.AgyCatalog {
+	return availability.NewAgyCatalog(CommandRunner(runner))
+}
+
+const commandMaxBuffer = 1 << 20
+
+func CommandRunner(runner Runner) availability.CommandRunner {
+	if runner == nil {
+		return nil
+	}
+	return availability.CommandFunc(func(ctx context.Context, name string, args []string) (availability.CommandOutput, error) {
+		result, err := runner.Run(ctx, name, args, RunOpts{Timeout: availability.AgyModelsTimeout, MaxBuffer: commandMaxBuffer}, nil)
+		if err != nil {
+			return availability.CommandOutput{}, err
+		}
+		if result.Killed {
+			return availability.CommandOutput{}, fmt.Errorf("%s %s: timed out", name, strings.Join(args, " "))
+		}
+		return availability.CommandOutput{Stdout: result.Stdout, Stderr: result.Stderr, Code: result.Code}, nil
+	})
+}
+
+func (d Deps) inventory(ctx context.Context) inventory.Set {
+	var (
+		pi    []ports.Model
+		piErr error
+	)
+	if models := d.Host.Models(); models != nil {
+		pi, piErr = models.Available(ctx)
+	}
+	agy, agyErr := d.Agy.Models(ctx)
+	return inventory.NewSet(pi, piErr, agy, agyErr)
 }
 
 func (w *AgyWorker) ClearAwaiting() {
@@ -104,6 +139,91 @@ func (w *AgyWorker) addAwaiting(role availability.Role) {
 
 func (w *AgyWorker) geminiCheck(ctx context.Context) (availability.Availability, error) {
 	return GeminiQuota(ctx, w.deps.Runner)
+}
+
+const (
+	RoleResearch    = "research"
+	RoleReview      = "review"
+	RoleImplementer = "implementer"
+)
+
+func (w *AgyWorker) chain(inv inventory.Set, cfg modelconfig.Config, discovery bool, requested string) (chain []string, notes []string, missing *inventory.Missing) {
+	if discovery {
+		keys, missing := inv.PiCandidates(RoleResearch, cfg.Scouts)
+		if requested != "" {
+			return lead(requested, keys), noteIf(missing), nil
+		}
+		return keys, nil, missing
+	}
+	agy, agyMissing := inv.AgyCandidates(RoleReview, cfg.Antigravity)
+	reviewers, reviewerMissing := inv.PiCandidates(RoleReview, cfg.Reviewer)
+	chain = append(agy, reviewers...)
+	notes = append(noteIf(agyMissing), noteIf(reviewerMissing)...)
+	if requested != "" {
+		return lead(requested, chain), notes, nil
+	}
+	if agyMissing != nil && reviewerMissing != nil {
+		return nil, nil, inventory.Neither(RoleReview, agyMissing, reviewerMissing)
+	}
+	return chain, notes, nil
+}
+
+func lead(key string, keys []string) []string {
+	out := make([]string, 0, len(keys)+1)
+	out = append(out, key)
+	for _, k := range keys {
+		if k != key {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+func noteIf(missing *inventory.Missing) []string {
+	if missing == nil {
+		return nil
+	}
+	return []string{missing.Error()}
+}
+
+func (w *AgyWorker) candidates(chain []string, skipProbe bool) []availability.Candidate {
+	var piKeys []string
+	for _, key := range chain {
+		if !modelconfig.IsAntigravity(key) {
+			piKeys = append(piKeys, key)
+		}
+	}
+	byKey := make(map[string]availability.Candidate, len(piKeys))
+	for _, candidate := range availability.ModelCandidates(w.deps.Host.Models(), w.deps.Doer, w.deps.Endpoints, piKeys) {
+		byKey[candidate.Key] = candidate
+	}
+	gemini := availability.Shared(w.geminiCheck)
+	out := make([]availability.Candidate, 0, len(chain))
+	for _, key := range chain {
+		if modelconfig.IsAntigravity(key) {
+			out = append(out, availability.Candidate{Key: key, Availability: gemini})
+			continue
+		}
+		candidate := byKey[key]
+		if !skipProbe {
+			candidate.Availability = w.committedFirst(candidate.Availability)
+		}
+		out = append(out, candidate)
+	}
+	return out
+}
+
+func (w *AgyWorker) committedFirst(next func(ctx context.Context) (availability.Availability, error)) func(ctx context.Context) (availability.Availability, error) {
+	return func(ctx context.Context) (availability.Availability, error) {
+		git, err := w.exec(ctx, "git", []string{"rev-parse", "--verify", "HEAD"}, RunOpts{Cwd: w.deps.Host.Session().Cwd(), Timeout: committedProbeTime, MaxBuffer: 4096})
+		if err != nil {
+			return availability.Availability{}, err
+		}
+		if git.Code != 0 {
+			return availability.Availability{Status: availability.StatusUnavailable, Detail: DetailNoCommittedSrc}, nil
+		}
+		return next(ctx)
+	}
 }
 
 func (w *AgyWorker) BrowseLogs(ctx context.Context) error {
@@ -138,21 +258,25 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	cwd := host.Session().Cwd()
 	stage := params.Stage
 	runID := params.RunID
-	model := params.Model
 	reviewPaths := params.ReviewPaths
 
 	if (stage == StageReview && runID == "") || (runID != "" && (stage == "" || !workflow.ValidRunID(runID))) {
 		return ToolResult{}, errText(ErrAgyRunID)
 	}
-	models := w.deps.Config.models()
-	_, isScout := models.ScoutByAlias(model)
-	discovery := stage == StageDiscover || (stage == "" && len(reviewPaths) == 0 && !models.IsReviewTier(model))
-	if model != "" && discovery != isScout {
-		return ToolResult{}, errText(AgyModelChoiceText(models))
+	cfg := w.deps.Config.Models
+	inv := w.deps.inventory(ctx)
+	requested := ""
+	if params.Model != "" {
+		model, err := inv.Resolve(params.Model)
+		if err != nil {
+			return ToolResult{}, err
+		}
+		requested = model.Key()
 	}
-	tier := models.DefaultTier()
-	if requested, ok := models.TierByAlias(model); ok {
-		tier = requested
+	research := researchModel(cfg, requested)
+	discovery := stage == StageDiscover || stage == "" && (requested != "" && research || requested == "" && len(reviewPaths) == 0)
+	if stage != "" && requested != "" && discovery != research {
+		return ToolResult{}, errText(AgyModelChoiceText(cfg))
 	}
 	role := availability.RoleReview
 	if discovery {
@@ -162,45 +286,25 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		return ToolResult{}, errText(ErrWaitForUser)
 	}
 
-	var original string
-	if discovery {
-		original = models.Scouts[0].Model
-		if scout, ok := models.ScoutByAlias(model); ok {
-			original = scout.Model
-		}
-	} else {
-		original = models.AntigravityKey(tier)
+	chain, notes, missing := w.chain(inv, cfg, discovery, requested)
+	if missing != nil {
+		return ToolResult{}, errText(missing.Error())
 	}
-
-	var candidates []availability.Candidate
-	if discovery {
-		candidates = availability.ModelCandidates(host.Models(), w.deps.Doer, w.deps.Endpoints, models.ScoutKeys())
-	} else {
-		candidates = append(candidates, availability.Candidate{Key: original, Availability: w.geminiCheck})
-		for _, candidate := range availability.ModelCandidates(host.Models(), w.deps.Doer, w.deps.Endpoints, []string{models.Reviewer.Model}) {
-			candidates = append(candidates, availability.Candidate{
-				Key: candidate.Key,
-				Availability: func(ctx context.Context) (availability.Availability, error) {
-					if stage == "" {
-						git, err := w.exec(ctx, "git", []string{"rev-parse", "--verify", "HEAD"}, RunOpts{Cwd: cwd, Timeout: committedProbeTime, MaxBuffer: 4096})
-						if err != nil {
-							return availability.Availability{}, err
-						}
-						if git.Code != 0 {
-							return availability.Availability{Status: availability.StatusUnavailable, Detail: DetailNoCommittedSrc}, nil
-						}
-					}
-					return candidate.Availability(ctx)
-				},
-			})
-		}
+	original := ""
+	if len(chain) > 0 {
+		original = chain[0]
 	}
+	candidates := w.candidates(chain, discovery || stage != "")
 
 	var routed routeTask
 	var routerNotes []string
-	if model == "" && w.deps.routingEnabled() {
+	if requested == "" && (discovery && w.deps.routingEnabled() || !discovery && w.deps.reviewRoutingEnabled()) {
+		routerStage := RouterStageReview
+		if discovery {
+			routerStage = RouterStageDiscover
+		}
 		var err error
-		routed, candidates, original, routerNotes, err = w.routeDispatch(ctx, params, discovery, original, candidates)
+		routed, candidates, original, routerNotes, err = w.routeDispatch(ctx, params, routerStage, original, candidates)
 		if err != nil {
 			return ToolResult{}, err
 		}
@@ -218,18 +322,15 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		routed.record(w.deps, selected)
 	}
 
-	useReviewer := !discovery && selected == models.Reviewer.Model
+	useReviewer := !discovery && !modelconfig.IsAntigravity(selected)
 	committedOnly := useReviewer && stage == "" && len(reviewPaths) == 0
-	modelID := selected
-	if models.IsAntigravity(selected) {
-		modelID = tier.Model
-	}
+	modelID := modelconfig.AntigravityID(selected)
 	workerName := WorkerAntigravity
 	switch {
 	case discovery:
 		workerName = WorkerDiscovery
 	case useReviewer:
-		workerName = ReviewerWorkerName(models)
+		workerName = ReviewerWorkerName(selected)
 	}
 
 	workspace := store.Workspace()
@@ -304,7 +405,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		logPath = filepath.Join(run, folder, "output", fmt.Sprintf("%s-%d.log", kind, time.Now().UnixMilli()))
 	}
 	feed := CreateFeed(host.UI(), w.deps.Widgets, workerLabel+" "+modelID, logPath, onUpdate)
-	for _, note := range routerNotes {
+	for _, note := range append(slices.Clone(notes), routerNotes...) {
 		feed.Add(note)
 	}
 
@@ -337,6 +438,9 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	}
 
 	details := map[string]any{"model": modelID, "exitCode": code}
+	if len(notes) > 0 {
+		details["notes"] = notes
+	}
 	if result.Truncated {
 		details["truncated"] = true
 	}
@@ -409,39 +513,12 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	}, nil
 }
 
-func (w *AgyWorker) routeDispatch(ctx context.Context, params AgyParams, discovery bool, original string, candidates []availability.Candidate) (routeTask, []availability.Candidate, string, []string, error) {
-	models := w.deps.Config.models()
-	stage := RouterStageReview
-	var rankKeys []string
-	if discovery {
-		stage = RouterStageDiscover
-		rankKeys = candidateKeys(candidates)
-	} else {
-		rankKeys = []string{original, models.Reviewer.Model}
-	}
+func (w *AgyWorker) routeDispatch(ctx context.Context, params AgyParams, stage, original string, candidates []availability.Candidate) (routeTask, []availability.Candidate, string, []string, error) {
+	rankKeys := candidateKeys(candidates)
 	task := w.deps.routeTask(params.RunID, stage, params.Prompt, rankKeys)
 	decision := task.decide(ctx, w.deps, params.Prompt, rankKeys)
 	notes := task.notes(decision)
 	ordered := router.ApplyOrder(rankKeys, decision, task.exclude)
-	if !discovery {
-		if len(ordered) == 0 || ordered[0] != models.Reviewer.Model || models.Reviewer.Model == original {
-			return task, candidates, original, notes, nil
-		}
-		var reviewer []availability.Candidate
-		for _, cand := range candidates {
-			if cand.Key == models.Reviewer.Model {
-				reviewer = append(reviewer, cand)
-			}
-		}
-		ready, notes, err := firstReady(ctx, reviewer, notes)
-		if err != nil {
-			return task, candidates, original, notes, err
-		}
-		if ready != "" {
-			original = ready
-		}
-		return task, candidates, original, notes, nil
-	}
 	candidates = orderCandidates(candidates, ordered)
 	ready, notes, err := firstReady(ctx, candidates, notes)
 	if err != nil {

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
@@ -48,24 +47,13 @@ func snapshotFavouring(models map[string]map[string]float64) router.Snapshot {
 func (e *env) enableRouter(t *testing.T, snap router.Snapshot, mutate func(*modelconfig.Router)) {
 	t.Helper()
 	must(t, router.WriteSnapshot(router.SnapshotPath(e.agentDir), snap))
-	cfg := modelconfig.Default()
+	cfg := testPrefs()
 	block := &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 	if mutate != nil {
 		mutate(block)
 	}
 	cfg.Router = block
-	classifier := router.NewClassifier()
-	deps := worker.Deps{
-		Host:       e.fake,
-		Runner:     e.runner,
-		Doer:       availability.DefaultDoer(),
-		Endpoints:  e.endpoints,
-		Store:      workflow.New(e.agentDir),
-		Widgets:    e.widgets,
-		Config:     worker.Config{Models: cfg},
-		Escalator:  router.NewEscalator(),
-		Classifier: classifier,
-	}
+	deps := e.deps(cfg, router.NewEscalator(), router.NewClassifier())
 	e.agy = worker.NewAgyWorker(deps)
 	e.impl = worker.NewImplementWorker(deps)
 }
@@ -314,7 +302,7 @@ func TestRouter_AgyDiscoveryFavoursTheRankedScout(t *testing.T) {
 	e.runner.Reset()
 	e.resetPrompts()
 	e.set(func() { e.goLimited = true })
-	forced, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the routed architecture", Model: "mimo"}, nil)
+	forced, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the routed architecture", Model: "ollama-cloud/mimo-v2.6-flash"}, nil)
 	must(t, err)
 	if forced.IsError || forced.Details["model"] != "ollama-cloud/mimo-v2.6-flash" || forced.Details["router"] != nil {
 		t.Fatalf("an explicit model bypasses the router: %+v", forced)
@@ -357,12 +345,22 @@ func TestRouter_AgyDiscoveryFavoursTheRankedScout(t *testing.T) {
 	}
 }
 
-func TestRouter_AgyReviewUsesTheReviewerOnlyWhenFirstAndReady(t *testing.T) {
+func agyReviewModel(e *env) (string, bool) {
+	for _, call := range e.runner.Calls() {
+		if call.Name == "agy" && len(call.Args) > 1 && call.Args[0] == "--model" {
+			return call.Args[1], true
+		}
+	}
+	return "", false
+}
+
+func TestRouter_AgyReviewFollowsTheRankedModel(t *testing.T) {
 	e := newEnv(t)
 	e.stagedRun(true)
 	e.enableRouter(t, snapshotFavouring(map[string]map[string]float64{
-		"gemini-4-hydrogen-low": scoreRow(60, 60),
-		"glm-5.4":               scoreRow(95, 95),
+		"gemini-4-hydrogen-low":  scoreRow(60, 60),
+		"gemini-4-carbon-medium": scoreRow(60, 60),
+		"glm-5.4":                scoreRow(95, 95),
 	}), nil)
 	calls := e.scriptDecider(`{"c":"coding","p":0.9}`)
 	e.set(func() { e.geminiRemaining = 0.8 })
@@ -372,56 +370,189 @@ func TestRouter_AgyReviewUsesTheReviewerOnlyWhenFirstAndReady(t *testing.T) {
 	review, err := e.agy.Execute(ctx, params, nil)
 	must(t, err)
 	if review.IsError || review.Details["model"] != "zai/glm-5.4" {
-		t.Fatalf("review = %+v, want the reviewer", review)
+		t.Fatalf("review = %+v, want the Pi reviewer", review)
 	}
 	notes := e.routerNotes(review)
 	if len(notes) != 1 || !strings.HasPrefix(notes[0], "router[classifier]: zai/glm-5.4 U=") {
 		t.Fatalf("router notes = %q", notes)
 	}
-	if !strings.HasSuffix(review.Text, "\n\nRouter: "+notes[0]) {
+	if !strings.HasSuffix(review.Text, "\n\nRouter: "+strings.Join(notes, "; ")) {
 		t.Fatalf("staged text = %q", review.Text)
 	}
 	if names := e.runner.Names(); slices.Contains(names, "agy") || !slices.Contains(names, "pi") {
-		t.Fatalf("the reviewer runs through pi, not Antigravity: %v", names)
+		t.Fatalf("the Pi reviewer runs through pi, not Antigravity: %v", names)
+	}
+	if pi, _ := e.runner.Last(); pi.Name != "pi" || !slices.Contains(pi.Args, "zai/glm-5.4") {
+		t.Fatalf("pi argv = %q", pi.Args)
 	}
 	if *calls != 1 {
 		t.Fatalf("decider calls = %d", *calls)
 	}
 
-	e.set(func() { e.zaiUsed = 100 })
 	e.runner.Reset()
-	fallback, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the other change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	again, err := e.agy.Execute(ctx, params, nil)
 	must(t, err)
-	if fallback.Details["model"] != "gemini-4-hydrogen-low" {
-		t.Fatalf("a not-ready reviewer must fall back to Antigravity: %+v", fallback)
+	if again.IsError || again.Details["model"] != "gemini-4-hydrogen-low" {
+		t.Fatalf("second review = %+v, want the next ranked ready model", again)
 	}
-	notes = e.routerNotes(fallback)
-	if !hasPrefix(notes, "router[classifier]: zai/glm-5.4 U=") || !slices.Contains(notes, "zai/glm-5.4: 0% included headroom") {
-		t.Fatalf("notes = %q, want the ranking and the not-ready reviewer", notes)
+	notes = e.routerNotes(again)
+	want := []string{"router[cache]: zai/glm-5.4 U=", "router: retry 1; floor raised to 0.50; demoted zai/glm-5.4"}
+	if len(notes) != 2 || !strings.HasPrefix(notes[0], want[0]) || notes[1] != want[1] {
+		t.Fatalf("second notes = %q, want %q", notes, want)
+	}
+	if model, ok := agyReviewModel(e); !ok || model != "gemini-4-hydrogen-low" {
+		t.Fatalf("agy --model = %q, %v", model, ok)
+	}
+	if *calls != 1 {
+		t.Fatalf("the classifier cache must make the second dispatch free: %d calls", *calls)
 	}
 
+	e.runner.Reset()
 	e.enableRouter(t, snapshotFavouring(map[string]map[string]float64{
-		"gemini-4-hydrogen-low": scoreRow(95, 95),
-		"glm-5.4":               scoreRow(60, 60),
+		"gemini-4-hydrogen-low":  scoreRow(60, 60),
+		"gemini-4-carbon-medium": scoreRow(95, 95),
+		"glm-5.4":                scoreRow(60, 60),
 	}), nil)
 	calls = e.scriptDecider(`{"c":"coding","p":0.9}`)
-	e.runner.Reset()
-	antigravity, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the antigravity change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	second, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the carbon change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
 	must(t, err)
-	if antigravity.Details["model"] != "gemini-4-hydrogen-low" {
-		t.Fatalf("the reviewer must be skipped when it does not rank first: %+v", antigravity)
+	if second.IsError || second.Details["model"] != "gemini-4-carbon-medium" {
+		t.Fatalf("review = %+v, want the ranked Antigravity model", second)
 	}
-	if notes := e.routerNotes(antigravity); !hasPrefix(notes, "router[classifier]: antigravity/gemini-4-hydrogen-low U=") {
+	if notes := e.routerNotes(second); len(notes) != 1 || !strings.HasPrefix(notes[0], "router[classifier]: antigravity/gemini-4-carbon-medium U=") {
 		t.Fatalf("notes = %q", notes)
 	}
+	if model, ok := agyReviewModel(e); !ok || model != "gemini-4-carbon-medium" {
+		t.Fatalf("agy --model = %q, %v", model, ok)
+	}
+	if slices.Contains(e.runner.Names(), "pi") {
+		t.Fatalf("an Antigravity review runs through agy: %v", e.runner.Names())
+	}
+	if *calls != 1 {
+		t.Fatalf("decider calls = %d", *calls)
+	}
 
-	explicit, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the retry change", Model: "carbon"}, nil)
+	e.runner.Reset()
+	e.enableRouter(t, snapshotFavouring(map[string]map[string]float64{
+		"gemini-4-hydrogen-low":  scoreRow(60, 60),
+		"gemini-4-carbon-medium": scoreRow(80, 80),
+		"glm-5.4":                scoreRow(95, 95),
+	}), nil)
+	calls = e.scriptDecider(`{"c":"coding","p":0.9}`)
+	e.set(func() { e.zaiUsed = 100 })
+	fallback, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review the exhausted change", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
 	must(t, err)
-	if explicit.Details["model"] != "gemini-4-carbon-medium" || explicit.Details["router"] != nil {
-		t.Fatalf("an explicit tier bypasses the router: %+v", explicit)
+	if fallback.IsError || fallback.Details["model"] != "gemini-4-carbon-medium" {
+		t.Fatalf("review = %+v, want the next ranked ready model", fallback)
+	}
+	notes = e.routerNotes(fallback)
+	want = []string{"router[classifier]: zai/glm-5.4 U=0.95 | antigravity/gemini-4-carbon-medium U=0.71", "router: Pareto-dominated: antigravity/gemini-4-carbon-medium", "zai/glm-5.4: 0% included headroom"}
+	if !slices.Equal(notes, want) {
+		t.Fatalf("notes = %q, want %q", notes, want)
+	}
+	if model, ok := agyReviewModel(e); !ok || model != "gemini-4-carbon-medium" {
+		t.Fatalf("agy --model = %q, %v", model, ok)
+	}
+	if *calls != 1 {
+		t.Fatalf("decider calls = %d", *calls)
 	}
 	if len(e.fake.SetModels) != 0 {
 		t.Fatal("the router must never switch the primary model")
+	}
+}
+
+func TestRouter_AgyReviewRanksWithOnlyADecider(t *testing.T) {
+	e := newEnv(t)
+	e.stagedRun(true)
+	snap := snapshotFavouring(map[string]map[string]float64{
+		"gemini-4-hydrogen-low":  scoreRow(60, 60),
+		"gemini-4-carbon-medium": scoreRow(60, 60),
+		"glm-5.4":                scoreRow(95, 95),
+	})
+	e.enableRouter(t, snap, func(block *modelconfig.Router) { block.Enabled = false })
+	calls := e.scriptDecider(`{"c":"coding","p":0.9}`)
+	e.set(func() { e.geminiRemaining = 0.8 })
+	ctx := context.Background()
+
+	review, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review with a decider only", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	must(t, err)
+	if review.IsError || review.Details["model"] != "zai/glm-5.4" {
+		t.Fatalf("review = %+v, want the ranked reviewer", review)
+	}
+	if notes := e.routerNotes(review); len(notes) != 1 || !strings.HasPrefix(notes[0], "router[classifier]: zai/glm-5.4 U=") {
+		t.Fatalf("router notes = %q", notes)
+	}
+	if *calls != 1 {
+		t.Fatalf("decider calls = %d", *calls)
+	}
+
+	explored, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Map the architecture with a decider only"}, nil)
+	must(t, err)
+	if explored.IsError || explored.Details["model"] != "zai/glm-5.3-flash" || explored.Details["router"] != nil || strings.Contains(explored.Text, "Router:") {
+		t.Fatalf("discovery = %+v, want the preference order without ranking", explored)
+	}
+	if *calls != 1 {
+		t.Fatalf("a disabled router must not rank discovery: %d calls", *calls)
+	}
+
+	e.runner.Reset()
+	e.fake.FindFn = func(provider, id string) (ports.ModelRef, bool) {
+		if id == "glm-5.3-flash" {
+			return ports.ModelRef{}, false
+		}
+		return ports.ModelRef{Provider: provider, ID: id}, true
+	}
+	prior, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Review with an unlisted decider", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	must(t, err)
+	if prior.IsError || prior.Details["model"] != "zai/glm-5.4" {
+		t.Fatalf("review = %+v, want the reviewer on the priors", prior)
+	}
+	if notes := e.routerNotes(prior); len(notes) != 1 || !strings.HasPrefix(notes[0], "router[fallback]: zai/glm-5.4 U=") {
+		t.Fatalf("router notes = %q, want the fallback source", notes)
+	}
+	if *calls != 1 {
+		t.Fatalf("an unlisted decider must not be called: %d calls", *calls)
+	}
+}
+
+func TestRouter_AgyReviewUnrankedWithoutADecider(t *testing.T) {
+	e := newEnv(t)
+	e.stagedRun(true)
+	snap := snapshotFavouring(map[string]map[string]float64{
+		"gemini-4-hydrogen-low":  scoreRow(60, 60),
+		"gemini-4-carbon-medium": scoreRow(60, 60),
+		"glm-5.4":                scoreRow(95, 95),
+	})
+	e.enableRouter(t, snap, func(block *modelconfig.Router) {
+		block.Enabled = false
+		block.Decider = ""
+	})
+	calls := e.scriptDecider(`{"c":"coding","p":0.9}`)
+	e.set(func() { e.geminiRemaining = 0.8 })
+	ctx := context.Background()
+	params := worker.AgyParams{Prompt: "Review without a decider", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}
+
+	preference, err := e.agy.Execute(ctx, params, nil)
+	must(t, err)
+	if preference.IsError || preference.Details["model"] != "gemini-4-hydrogen-low" || preference.Details["router"] != nil || strings.Contains(preference.Text, "Router:") {
+		t.Fatalf("review = %+v, want the first Antigravity preference", preference)
+	}
+	if model, ok := agyReviewModel(e); !ok || model != "gemini-4-hydrogen-low" {
+		t.Fatalf("agy --model = %q, %v", model, ok)
+	}
+	if *calls != 0 {
+		t.Fatalf("without a decider nothing is ranked: %d calls", *calls)
+	}
+
+	e.runner.Reset()
+	bare := e.deps(func() modelconfig.Config {
+		cfg := testPrefs()
+		cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
+		return cfg
+	}(), nil, nil)
+	plain, err := worker.NewAgyWorker(bare).Execute(ctx, worker.AgyParams{Prompt: "Review without an escalator", Stage: "review", RunID: runID, ReviewPaths: []string{"retry.go"}}, nil)
+	if err != nil || plain.Details["model"] != "gemini-4-hydrogen-low" || plain.Details["router"] != nil || *calls != 0 {
+		t.Fatalf("without an escalator nothing is ranked: (%+v, %v) calls %d", plain, err, *calls)
 	}
 }
 
@@ -446,11 +577,11 @@ func TestRouter_DisabledLeavesTheAgyWorkerAlone(t *testing.T) {
 		e.ollamaRemaining = 8
 		e.goLimited = false
 	})
-	bare := worker.Deps{Host: e.fake, Runner: e.runner, Doer: availability.DefaultDoer(), Endpoints: e.endpoints, Store: workflow.New(e.agentDir), Config: worker.Config{Models: func() modelconfig.Config {
-		cfg := modelconfig.Default()
+	bare := e.deps(func() modelconfig.Config {
+		cfg := testPrefs()
 		cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 		return cfg
-	}()}}
+	}(), nil, nil)
 	plain, err := worker.NewAgyWorker(bare).Execute(context.Background(), worker.AgyParams{Prompt: "Map the bare architecture"}, nil)
 	if err != nil || plain.Details["model"] != "zai/glm-5.3-flash" || plain.Details["router"] != nil || *calls != 0 {
 		t.Fatalf("without an escalator the router stays off: (%+v, %v) calls %d", plain, err, *calls)

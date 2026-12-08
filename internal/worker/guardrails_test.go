@@ -501,7 +501,7 @@ func TestGuardrails_AgyWorkerStandalone(t *testing.T) {
 	}
 
 	var updates []string
-	streamed, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Audit", Model: "hydrogen"}, func(text string) {
+	streamed, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Audit", Model: "gemini-4-hydrogen-low"}, func(text string) {
 		updates = append(updates, text)
 	})
 	must(t, err)
@@ -643,12 +643,12 @@ func TestAgyWorkerTruncatedAndKilled(t *testing.T) {
 	expectResultError(t, worker.ToolResult{}, err, "Provide a valid MWP runId for the current stage. Review requires one.")
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", RunID: "run-abc12"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "Provide a valid MWP runId for the current stage. Review requires one.")
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Model: "carbon", RunID: "run-abc12"}, nil)
+	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Model: "gemini-4-carbon-medium", RunID: "run-abc12"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "Provide a valid MWP runId for the current stage. Review requires one.")
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Model: "hydrogen", Stage: "discover"}, nil)
-	expectResultError(t, worker.ToolResult{}, err, "Use glm, mimo, or go for exploration; use hydrogen or carbon for review.")
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Model: "glm", Stage: "review", RunID: runID}, nil)
-	expectResultError(t, worker.ToolResult{}, err, "Use glm, mimo, or go for exploration; use hydrogen or carbon for review.")
+	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Model: "gemini-4-hydrogen-low", Stage: "discover"}, nil)
+	expectResultError(t, worker.ToolResult{}, err, worker.AgyModelChoiceText(testPrefs()))
+	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", Model: "zai/glm-5.3-flash", Stage: "review", RunID: runID}, nil)
+	expectResultError(t, worker.ToolResult{}, err, worker.AgyModelChoiceText(testPrefs()))
 	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "x", RunID: "run-abc123", Stage: "review"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "workers/review.md: no such file or directory")
 }
@@ -744,7 +744,7 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 		t.Fatalf("scout.md mode: %v %v", info, err)
 	}
 
-	big, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Big", Model: "glm"}, nil)
+	big, err := e.agy.Execute(ctx, worker.AgyParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
 	must(t, err)
 	if big.IsError {
 		t.Fatalf("forced glm = %+v", big)
@@ -757,7 +757,7 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	must(t, availability.ClearReplacement(e.agentDir, availability.RoleResearch))
 	e.runner.Reset()
 	e.resetPrompts()
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Big", Model: "glm"}, nil)
+	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "No research model selected. No model request was sent.")
 	if prompts := e.promptLabels(); len(prompts) != 1 || !slices.Equal(prompts[0], []string{availability.WaitOption}) {
 		t.Fatalf("picker = %q", prompts)
@@ -765,7 +765,7 @@ func TestAgyWorkerStagedUnmanagedAndDiscover(t *testing.T) {
 	if len(e.runner.Calls()) != 0 {
 		t.Fatalf("no request expected: %v", e.runner.Names())
 	}
-	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Big", Model: "glm"}, nil)
+	_, err = e.agy.Execute(ctx, worker.AgyParams{Prompt: "Big", Model: "zai/glm-5.3-flash"}, nil)
 	expectResultError(t, worker.ToolResult{}, err, "Wait for the user before trying this worker again.")
 	e.agy.ClearAwaiting()
 }

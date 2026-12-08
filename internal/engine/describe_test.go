@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
@@ -77,7 +76,7 @@ func TestDescribeTools(t *testing.T) {
 		t.Fatalf("mwp_start metadata = %+v", byName["mwp_start"])
 	}
 	agy := byName["agy_worker"]
-	if agy.Label != worker.ToolAgyWorkerLabel || agy.Description != worker.AgyWorkerDescription(modelconfig.Default()) || agy.PromptSnippet != worker.ToolAgyWorkerSnippet || agy.ExecutionMode != "sequential" {
+	if agy.Label != worker.ToolAgyWorkerLabel || agy.Description != worker.AgyWorkerDescription(modelconfig.Config{}) || agy.PromptSnippet != worker.ToolAgyWorkerSnippet || agy.ExecutionMode != "sequential" {
 		t.Fatalf("agy_worker = %+v", agy)
 	}
 	if !slices.Equal(agy.PromptGuidelines, []string{worker.ToolAgyWorkerGuidelines, worker.ToolAgyWorkerGuideline2}) {
@@ -142,7 +141,7 @@ func TestDescribeSchemas(t *testing.T) {
 	if prompt := agy.Properties["prompt"]; *prompt.MinLength != 1 || *prompt.MaxLength != 8000 || prompt.Description != worker.ParamAgyPromptDesc {
 		t.Fatalf("agy_worker.prompt = %+v", prompt)
 	}
-	if model := agy.Properties["model"]; !slices.Equal(model.Enum, modelconfig.Default().ModelAliases()) || model.Description != worker.AgyModelParamDesc(modelconfig.Default()) {
+	if model := agy.Properties["model"]; model.Type != "string" || model.Enum != nil || model.MinLength == nil || *model.MinLength != 1 || model.MaxLength == nil || *model.MaxLength != 200 || model.Description != worker.AgyModelParamDesc(modelconfig.Config{}) {
 		t.Fatalf("agy_worker.model = %+v", model)
 	}
 	if stage := agy.Properties["stage"]; !slices.Equal(stage.Enum, []string{"discover", "review"}) || stage.Description != worker.ParamAgyStageDesc {
@@ -200,7 +199,7 @@ func TestDescribeSchemasMatchTypeBoxShape(t *testing.T) {
 }
 
 func TestDescribeWithoutEngine(t *testing.T) {
-	raw, err := json.Marshal(engine.Describe(modelconfig.Default()))
+	raw, err := json.Marshal(engine.Describe(modelconfig.Config{}))
 	must(t, err)
 	withEngine, err := json.Marshal(engine.New(newEnv(t).fake, nil, nil, engine.Config{}).Describe())
 	must(t, err)
@@ -260,7 +259,6 @@ func TestDescribeDefaultGolden(t *testing.T) {
 	must(t, err)
 	cases := map[string]engine.Description{
 		"package func with a zero config": engine.Describe(modelconfig.Config{}),
-		"package func with the defaults":  engine.Describe(modelconfig.Default()),
 		"engine with a zero config":       engine.New(newEnv(t).fake, nil, nil, engine.Config{}).Describe(),
 	}
 	for name, desc := range cases {
@@ -271,10 +269,11 @@ func TestDescribeDefaultGolden(t *testing.T) {
 }
 
 func TestDescribeFollowsModelConfig(t *testing.T) {
-	cfg := modelconfig.Default()
-	cfg.Scouts = append([]modelconfig.Scout{{Alias: "zz", Model: "zai/custom-flash", ProviderLabel: "Z.ai", Label: "Custom Flash"}}, cfg.Scouts...)
-	cfg.Antigravity.Tiers = []modelconfig.Tier{{Alias: "neon", Model: "gemini-x"}}
-	cfg.Reviewer = modelconfig.Reviewer{Model: "prov/custom-reviewer", ProviderLabel: "Prov", Label: "Custom-Reviewer"}
+	cfg := modelconfig.Config{
+		Scouts:      []string{"zai/custom-flash", "p/second"},
+		Antigravity: []string{"gemini-x"},
+		Reviewer:    []string{"prov/custom-reviewer"},
+	}
 	must(t, cfg.Validate())
 
 	desc := engine.New(newEnv(t).fake, nil, nil, engine.Config{Models: cfg}).Describe()
@@ -287,25 +286,18 @@ func TestDescribeFollowsModelConfig(t *testing.T) {
 			agy = tool
 		}
 	}
-	want := "Read-only worker. Exploration and questions about committed source go to the fast quota-checked scout (Z.ai Custom Flash first). Reviews (staged, or with reviewPaths, or model neon) go to Antigravity; the picker can offer Prov Custom-Reviewer for a scoped tracked diff."
+	want := "Read-only worker. Models come from what Pi and the agy CLI list. Exploration and questions about committed source go to the fast quota-checked scout (zai/custom-flash first, then the other preferred scouts). Reviews (staged, or with reviewPaths, or an explicit Antigravity model) go to the best-value listed review model, chosen by the decider when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer); the picker can offer the other listed review models for a scoped tracked diff."
 	if agy.Description != want {
 		t.Fatalf("agy_worker description = %q\nwant %q", agy.Description, want)
 	}
-	if !strings.Contains(string(agy.Parameters), `"model":{"type":"string","enum":["neon","zz","glm","mimo","go"],"description":`) {
-		t.Fatalf("agy_worker schema = %s", agy.Parameters)
-	}
 	model := parseSchema(t, agy.Parameters).Properties["model"]
-	if !slices.Equal(model.Enum, []string{"neon", "zz", "glm", "mimo", "go"}) {
-		t.Fatalf("agy_worker.model enum = %q", model.Enum)
-	}
-	want = "Discovery: omit for quota selection or request zz (Z.ai), glm (Z.ai), mimo (Ollama), or go (OpenCode Go). Review: neon (default); choosing it for standalone work requests an Antigravity audit."
-	if model.Description != want {
-		t.Fatalf("agy_worker.model description = %q\nwant %q", model.Description, want)
+	want = "Optional. A model Pi or the agy CLI lists, as provider/id or a bare agy id; an unlisted model is rejected. Omit for automatic selection by quota and preference. Discovery takes a Pi model (preferred: zai/custom-flash or p/second). Review takes an Antigravity model or a Pi reviewer; without a model the decider picks the best-value listed review model when one is configured, else the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer). An explicit Antigravity model or preferred reviewer makes a standalone call a review."
+	if model.Description != want || model.Enum != nil {
+		t.Fatalf("agy_worker.model = %+v\nwant description %q", model, want)
 	}
 
-	broken := cfg
-	broken.Scouts = nil
-	if got := engine.Describe(broken); !bytes.Equal(encodeDescription(t, got), encodeDescription(t, engine.Describe(modelconfig.Default()))) {
-		t.Fatalf("a config without scouts falls back to the defaults")
+	plain := modelconfig.Config{}
+	if got := engine.Describe(plain); !bytes.Equal(encodeDescription(t, got), encodeDescription(t, engine.Describe(modelconfig.Config{}))) {
+		t.Fatalf("a config without preferences describes the inventory-driven defaults")
 	}
 }

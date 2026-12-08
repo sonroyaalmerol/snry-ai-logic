@@ -436,12 +436,12 @@ func (m *remoteModels) APIKey(ctx context.Context, provider string) (string, err
 	return key, nil
 }
 
-func (m *remoteModels) Available() []ports.ModelRef {
-	var models []ports.ModelRef
-	ctx, cancel := bounded(m.conn)
-	defer cancel()
-	_ = m.call(ctx, MethodModelsAvailable, &CtxField{}, &models)
-	return models
+func (m *remoteModels) Available(ctx context.Context) ([]ports.Model, error) {
+	var models []ports.Model
+	if err := m.call(ctx, MethodModelsAvailable, &CtxField{}, &models); err != nil {
+		return nil, err
+	}
+	return models, nil
 }
 
 func (m *remoteModels) Complete(ctx context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {

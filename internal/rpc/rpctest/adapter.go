@@ -184,7 +184,8 @@ func (a *Adapter) Serve(ctx context.Context, method string, params json.RawMessa
 		host.Models().SetThinking(p.Level)
 		return nil, nil
 	case rpc.MethodModelsAvailable:
-		return host.Models().Available(), nil
+		models, err := host.Models().Available(ctx)
+		return models, err
 	case rpc.MethodModelsAPIKey:
 		var p rpc.ModelsAPIKeyParams
 		if err := decode(params, &p); err != nil {

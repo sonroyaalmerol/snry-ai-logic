@@ -33,7 +33,6 @@ const (
 	flagPrefix        = "--prefix"
 	flagForce         = "--force"
 	flagDryRun        = "--dry-run"
-	flagWriteModels   = "--write-models"
 
 	defaultTarget = "pi"
 
@@ -58,15 +57,15 @@ Commands:
   scout read <params>    %s
   version                Print the version reported by init.
   describe [--agent-dir DIR]
-                         Print the tool and command descriptions as JSON for the models in DIR/mwp-models.json, or for the default models without --agent-dir. An invalid file exits 1.
+                         Print the tool and command descriptions as JSON for the model preferences in DIR/mwp-models.json, or without preferences when the file is absent. An invalid file exits 1.
   router import --agent-dir DIR --csv FILE [--categories FILE] [--release DATE]
                          Write the router's LiveBench snapshot DIR/mwp-livebench.json from a leaderboard CSV (per-task columns averaged through --categories, a category-to-tasks JSON) while keeping the prices already in the snapshot. Bad input exits 1 without writing.
   router refresh --agent-dir DIR [--site URL | --url URL [--categories-url URL]] [--release DATE]
                          Download the latest LiveBench release listed by the leaderboard page (default site: livebench.ai), or the table at --url, with its category map, then write the snapshot like import. A failed download exits 1 without writing.
   mcp                    Serve the MWP tools to the agy CLI over MCP stdio (newline-delimited JSON-RPC 2.0 on stdin/stdout): initialize, ping, tools/list and tools/call. The workspace comes from the client's roots or SNRY_MWP_AGY_WORKSPACE; state lives in SNRY_MWP_AGY_DIR, else XDG_CONFIG_HOME/snry-mwp/agy, else ~/.config/snry-mwp/agy. Logs go to stderr only.
   hook <event>           Run one agy hook (%s) on the JSON payload read from stdin. pre-tool-use prints {"decision":"deny","reason":...} when the active MWP stage forbids the tool, session-start injects the active stage as a system message ({"injectSteps":[{"systemMessage":{"systemMessage":...}}]}) and stop asks for a continuation ({"decision":"continue","reason":...}) while a stage has no handoff. Always exits 0; failures are logged to stderr and the call is allowed.
-  install [target] [--host HOST] [--prefix DIR] [--agent-dir DIR] [--force] [--dry-run] [--write-models]
-                         Copy the running binary into DIR (default: ~/.local/share/snry-mwp) and set up the host target: pi (the default) links the adapter into the agent directory as the snry-mwp-pi extension and copies the workflow contracts there; agy writes the plugin into DIR/adapters/agy (plugin.json, mcp_config.json and hooks.json pointing at DIR/bin/snry-mwp, plus the rules), links it into agy's config directory (--agent-dir, default ~/.gemini/config) as plugins/snry-mwp, copies the contracts into the state directory (SNRY_MWP_AGY_DIR, else XDG_CONFIG_HOME/snry-mwp/agy, else ~/.config/snry-mwp/agy) and prints notes about missing prerequisites. --host selects the target like the positional argument. --force replaces a link that points elsewhere, --dry-run prints the actions without writing, --write-models seeds mwp-models.json when it is absent. A conflicting link exits 1.
+  install [target] [--host HOST] [--prefix DIR] [--agent-dir DIR] [--force] [--dry-run]
+                         Copy the running binary into DIR (default: ~/.local/share/snry-mwp) and set up the host target: pi (the default) links the adapter into the agent directory as the snry-mwp-pi extension and copies the workflow contracts there; agy writes the plugin into DIR/adapters/agy (plugin.json, mcp_config.json and hooks.json pointing at DIR/bin/snry-mwp, plus the rules), links it into agy's config directory (--agent-dir, default ~/.gemini/config) as plugins/snry-mwp, copies the contracts into the state directory (SNRY_MWP_AGY_DIR, else XDG_CONFIG_HOME/snry-mwp/agy, else ~/.config/snry-mwp/agy) and prints notes about missing prerequisites. --host selects the target like the positional argument. --force replaces a link that points elsewhere, --dry-run prints the actions without writing. Models come from what Pi and the agy CLI list; the optional mwp-models.json only sets role preferences. A conflicting link exits 1.
   uninstall [target] [--host HOST] [--prefix DIR] [--agent-dir DIR] [--dry-run]
                          Remove what install recorded for target: the link, the contracts, the binary and the prefix, keeping runs/ and mwp-models.json. %s
 

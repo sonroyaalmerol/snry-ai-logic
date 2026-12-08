@@ -12,7 +12,7 @@ The plugin only uses the official plugin mechanisms (`plugin.json`, `mcp_config.
 ## Install
 
 ```bash
-snry-mwp install --host agy                # add --write-models to seed mwp-models.json
+snry-mwp install --host agy                # models come from agy itself (agy models)
 agy plugin validate <prefix>/adapters/agy  # check the plugin the way agy loads it
 ```
 
@@ -29,7 +29,6 @@ directory. `<prefix>` defaults to `$XDG_DATA_HOME/snry-mwp`, else
 | `--agent-dir DIR` | agy's config directory, where `plugins/` lives. Default `~/.gemini/config`. |
 | `--force` | Replace a `plugins/snry-mwp` link that points elsewhere. |
 | `--dry-run` | Print the actions without writing. |
-| `--write-models` | Write the default `mwp-models.json` into the state directory if it is absent. |
 
 Upgrade by running `install` again with the same flags. Remove it with
 `snry-mwp uninstall --host agy` (same flags); it keeps `runs/`, `sessions/` and
@@ -38,7 +37,8 @@ Upgrade by running `install` again with the same flags. Remove it with
 ## Prerequisites
 
 - The `agy` CLI, installed and signed in: it runs the model, so Gemini through agy is
-  the primary model and the Antigravity tiers in `mwp-models.json` apply to it.
+  the primary model and the Antigravity preferences in `mwp-models.json` apply to it.
+  The models themselves are the ones `agy models` lists.
 - `pi` with Pi auth for the discover worker (`agy_worker` in Research) and for
   `implement_worker` when it picks a non-Antigravity model. The scout runs the
   extension at `<pi agent dir>/extensions/agy-worker/scout.ts`, where the pi agent
@@ -51,7 +51,7 @@ Upgrade by running `install` again with the same flags. Remove it with
 |---|---|
 | `SNRY_MWP_AGY_DIR` | State directory holding `workflows/mwp` (contracts and `runs/`), `sessions/` and `mwp-models.json`. Default `$XDG_CONFIG_HOME/snry-mwp/agy`, else `~/.config/snry-mwp/agy`. |
 | `SNRY_MWP_AGY_WORKSPACE` | Optional override of the repository a session is bound to; otherwise the workspace root agy reports, else the working directory. |
-| `SNRY_MWP_AGY_MODEL` | Optional primary model id; the first Antigravity tier in `mwp-models.json` otherwise. |
+| `SNRY_MWP_AGY_MODEL` | Optional primary model id; the first Antigravity preference in `mwp-models.json` otherwise, else the agy CLI's own default. |
 
 The MCP server (`snry-mwp mcp`) and the hooks
 (`snry-mwp hook pre-tool-use|session-start|stop`) read `SNRY_MWP_AGY_DIR`. The

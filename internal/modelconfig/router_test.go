@@ -12,7 +12,7 @@ import (
 
 func TestDefaultRouterValues(t *testing.T) {
 	router := modelconfig.DefaultRouter()
-	if router.Enabled || router.Decider != "zai/glm-5.3-flash" || router.DataPath != "" {
+	if router.Enabled || router.Decider != "" || router.DataPath != "" {
 		t.Fatalf("default header = %+v", router)
 	}
 	if *router.SkipThreshold != 0.75 || *router.ClassifierWeight != 0.7 || *router.QuotaShadowPrice != 0.02 || *router.UnknownPenalty != 0.05 {
@@ -74,9 +74,9 @@ func TestDefaultRouterValues(t *testing.T) {
 		}
 	}
 
-	cfg := modelconfig.Default()
+	cfg := modelconfig.Config{}
 	if cfg.Router != nil {
-		t.Fatalf("Default().Router = %+v, want nil so the router stays off", cfg.Router)
+		t.Fatalf("Config{}.Router = %+v, want nil so the router stays off", cfg.Router)
 	}
 	if got := cfg.RouterConfig(); !reflect.DeepEqual(got, modelconfig.DefaultRouter()) {
 		t.Fatalf("RouterConfig without a block = %+v, want the defaults", got)
@@ -88,7 +88,7 @@ func TestDefaultRouterJSONRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"enabled":false`, `"decider":"zai/glm-5.3-flash"`, `"skipThreshold":0.75`, `"classifierWeight":0.7`, `"quotaShadowPrice":0.02`, `"unknownPenalty":0.05`, `"maxClassifyChars":2000`, `"staleDays":45`, `"dataPath":""`, `"quotaProviders":["antigravity","ollama-cloud","opencode-go"]`, `"scoreOverrides":null`, `"aliases":null`} {
+	for _, want := range []string{`"enabled":false`, `"decider":""`, `"skipThreshold":0.75`, `"classifierWeight":0.7`, `"quotaShadowPrice":0.02`, `"unknownPenalty":0.05`, `"maxClassifyChars":2000`, `"staleDays":45`, `"dataPath":""`, `"quotaProviders":["antigravity","ollama-cloud","opencode-go"]`, `"scoreOverrides":null`, `"aliases":null`} {
 		if !strings.Contains(string(raw), want) {
 			t.Errorf("json lacks %s: %s", want, raw)
 		}
@@ -103,10 +103,10 @@ func TestDefaultRouterJSONRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Router, &want) {
 		t.Fatalf("router after round trip = %+v", cfg.Router)
 	}
-	if raw, err := json.Marshal(cfg); err != nil || !strings.Contains(string(raw), `"router":{"enabled":false,"decider":"zai/glm-5.3-flash"`) || strings.Contains(string(raw), `"router":null`) {
+	if raw, err := json.Marshal(cfg); err != nil || !strings.Contains(string(raw), `"router":{"enabled":false,"decider":""`) || strings.Contains(string(raw), `"router":null`) {
 		t.Fatalf("Config json = %s (%v), want the router block", raw, err)
 	}
-	without, err := json.Marshal(modelconfig.Default())
+	without, err := json.Marshal(modelconfig.Config{})
 	if err != nil || strings.Contains(string(without), "router") {
 		t.Fatalf("Config json without a router must omit the key: %s (%v)", without, err)
 	}
@@ -179,7 +179,7 @@ func TestLoadRouterBlock(t *testing.T) {
 
 	minimal := modelconfig.Config{Router: &modelconfig.Router{Enabled: true}}
 	layered = minimal.RouterConfig()
-	if !layered.Enabled || layered.Decider != "zai/glm-5.3-flash" || *layered.SkipThreshold != 0.75 || *layered.ClassifierWeight != 0.7 || layered.MaxClassifyChars != 2000 || layered.StaleDays != 45 || len(layered.QuotaProviders) != 3 || len(layered.Categories) != 5 || len(layered.StagePriors) != 6 || layered.ScoreOverrides != nil || layered.Aliases != nil || !reflect.DeepEqual(layered.Lambda, modelconfig.DefaultRouter().Lambda) {
+	if !layered.Enabled || layered.Decider != "" || *layered.SkipThreshold != 0.75 || *layered.ClassifierWeight != 0.7 || layered.MaxClassifyChars != 2000 || layered.StaleDays != 45 || len(layered.QuotaProviders) != 3 || len(layered.Categories) != 5 || len(layered.StagePriors) != 6 || layered.ScoreOverrides != nil || layered.Aliases != nil || !reflect.DeepEqual(layered.Lambda, modelconfig.DefaultRouter().Lambda) {
 		t.Fatalf("a block with only enabled layers every default = %+v", layered)
 	}
 	if layered.Skip() != 0.75 || layered.Weight() != 0.7 || layered.ShadowPrice() != 0.02 || layered.Penalty() != 0.05 {
@@ -216,7 +216,7 @@ func TestLoadRouterOverrideBeatsFile(t *testing.T) {
 }
 
 func TestLoadAbsentRouterLeavesNil(t *testing.T) {
-	for _, body := range []string{``, `{}`, `{"reviewer":{"model":"zai/glm-5.4"}}`} {
+	for _, body := range []string{``, `{}`, `{"reviewer":["zai/glm-5.4"]}`} {
 		dir := t.TempDir()
 		if body != "" {
 			writeFile(t, dir, body)
@@ -228,8 +228,11 @@ func TestLoadAbsentRouterLeavesNil(t *testing.T) {
 		if cfg.Router != nil {
 			t.Fatalf("Load(%q).Router = %+v, want nil", body, cfg.Router)
 		}
-		if reflect.DeepEqual(cfg, modelconfig.Config{}) {
-			t.Fatal("the rest of the config must still load")
+		if body != "" && body != `{}` && !reflect.DeepEqual(cfg, modelconfig.Config{Reviewer: []string{"zai/glm-5.4"}}) {
+			t.Fatalf("the rest of the config must still load: %+v", cfg)
+		}
+		if body == "" && !reflect.DeepEqual(cfg, modelconfig.Config{}) {
+			t.Fatalf("without a file the config has no preferences: %+v", cfg)
 		}
 	}
 }
@@ -244,9 +247,11 @@ func TestLoadRouterErrors(t *testing.T) {
 		{name: "unknown field in the router", file: `{"router":{"bogus":1}}`, wantErr: `mwp-models.json: json: unknown field "bogus"`},
 		{name: "unknown field in the override router", override: `{"router":{"enabled":true,"skip":1}}`, wantErr: `models: json: unknown field "skip"`},
 		{name: "wrong type in the router", file: `{"router":{"skipThreshold":"high"}}`, wantErr: `mwp-models.json: json: cannot unmarshal string`},
-		{name: "decider without a provider", file: `{"router":{"decider":"glm-5.3-flash"}}`, wantErr: `mwp-models.json: router: decider: "glm-5.3-flash" must be provider/id with both parts non-empty`},
-		{name: "decider without an id", file: `{"router":{"decider":"zai/"}}`, wantErr: `mwp-models.json: router: decider: "zai/" must be provider/id`},
-		{name: "decider missing", override: `{"router":{"enabled":true}}`, wantErr: `models: router: decider: "" must be provider/id`},
+		{name: "decider without a provider", file: `{"router":{"decider":"glm-5.3-flash"}}`, wantErr: `mwp-models.json: router: decider: must be provider/id with both parts non-empty`},
+		{name: "a disabled router without a decider", file: `{"router":{"staleDays":3}}`, wantErr: ``},
+		{name: "a decider the user adds", file: `{"router":{"enabled":false,"decider":"zai/glm-5.3-flash"}}`, wantErr: ``},
+		{name: "decider without an id", file: `{"router":{"decider":"zai/"}}`, wantErr: `mwp-models.json: router: decider: must be provider/id with both parts non-empty`},
+		{name: "decider missing on an enabled router", override: `{"router":{"enabled":true}}`, wantErr: `models: router: decider: must name an available decision model as provider/id`},
 		{name: "prior summing to 0.9", file: `{"router":{"decider":"zai/x","stagePriors":{"plan":{"reasoning":0.5,"language":0.4}}}}`, wantErr: `mwp-models.json: router: stagePriors.plan: weights sum to 0.9, want 1`},
 		{name: "prior summing to 1.02", file: `{"router":{"decider":"zai/x","stagePriors":{"plan":{"reasoning":0.62,"language":0.4}}}}`, wantErr: `mwp-models.json: router: stagePriors.plan: weights sum to 1.02, want 1`},
 		{name: "prior within tolerance", file: `{"router":{"decider":"zai/x","stagePriors":{"plan":{"reasoning":0.605,"language":0.4}}}}`, wantErr: ``},
@@ -264,11 +269,11 @@ func TestLoadRouterErrors(t *testing.T) {
 		{name: "negative staleDays", file: `{"router":{"decider":"zai/x","staleDays":-3}}`, wantErr: `mwp-models.json: router: staleDays: -3 is negative`},
 		{name: "empty quota provider", file: `{"router":{"decider":"zai/x","quotaProviders":["antigravity",""]}}`, wantErr: `mwp-models.json: router: quotaProviders: entries must not be empty`},
 		{name: "negative category weight", file: `{"router":{"decider":"zai/x","categories":{"coding":{"coding":-0.8,"agentic_coding":1.8}}}}`, wantErr: `mwp-models.json: router: categories.coding.coding: -0.8 is negative or not finite`},
-		{name: "score override key without a provider", file: `{"router":{"decider":"zai/x","scoreOverrides":{"glm-5.4":{"coding":80}}}}`, wantErr: `mwp-models.json: router: scoreOverrides: "glm-5.4" must be provider/id`},
+		{name: "score override key without a provider", file: `{"router":{"decider":"zai/x","scoreOverrides":{"glm-5.4":{"coding":80}}}}`, wantErr: `mwp-models.json: router: scoreOverrides: must be provider/id with both parts non-empty`},
 		{name: "negative score override", file: `{"router":{"decider":"zai/x","scoreOverrides":{"zai/glm-5.4":{"coding":-80}}}}`, wantErr: `mwp-models.json: router: scoreOverrides.zai/glm-5.4.coding: -80 is negative or not finite`},
-		{name: "alias key without a provider", file: `{"router":{"decider":"zai/x","aliases":{"glm-5.4":"glm-5.4"}}}`, wantErr: `mwp-models.json: router: aliases: "glm-5.4" must be provider/id`},
+		{name: "alias key without a provider", file: `{"router":{"decider":"zai/x","aliases":{"glm-5.4":"glm-5.4"}}}`, wantErr: `mwp-models.json: router: aliases: must be provider/id with both parts non-empty`},
 		{name: "empty alias", file: `{"router":{"decider":"zai/x","aliases":{"zai/glm-5.4":""}}}`, wantErr: `mwp-models.json: router: aliases.zai/glm-5.4: must not be empty`},
-		{name: "a disabled router is still validated", file: `{"router":{"enabled":false,"decider":"glm"}}`, wantErr: `mwp-models.json: router: decider: "glm" must be provider/id`},
+		{name: "a disabled router is still validated", file: `{"router":{"enabled":false,"decider":"glm"}}`, wantErr: `mwp-models.json: router: decider: must be provider/id with both parts non-empty`},
 		{name: "unknown nested primary field", file: `{"router":{"decider":"zai/x","primary":{"enabled":true,"followupThreshold":0.5}}}`, wantErr: `mwp-models.json: json: unknown field "followupThreshold"`},
 		{name: "primary threshold above one", file: `{"router":{"decider":"zai/x","primary":{"stage":1.2}}}`, wantErr: `mwp-models.json: router: primary.stage: 1.2 is outside its range`},
 		{name: "primary start negative", file: `{"router":{"decider":"zai/x","primary":{"start":-0.1}}}`, wantErr: `mwp-models.json: router: primary.start: -0.1 is outside its range`},
@@ -280,8 +285,8 @@ func TestLoadRouterErrors(t *testing.T) {
 		{name: "primary stage switch as a number", file: `{"router":{"decider":"zai/x","primary":{"stageSwitch":1}}}`, wantErr: `router.primary.stageSwitch of type bool`},
 		{name: "retry floor step above one", file: `{"router":{"decider":"zai/x","retryFloorStep":1.5}}`, wantErr: `mwp-models.json: router: retryFloorStep: 1.5 is outside its range`},
 		{name: "retry floor step negative", file: `{"router":{"decider":"zai/x","retryFloorStep":-0.05}}`, wantErr: `mwp-models.json: router: retryFloorStep: -0.05 is outside its range`},
-		{name: "worker candidate without a provider", file: `{"router":{"decider":"zai/x","workerCandidates":["zai/glm-5.4","glm-5.4"]}}`, wantErr: `mwp-models.json: router: workerCandidates: "glm-5.4" must be provider/id with both parts non-empty`},
-		{name: "empty worker candidate", file: `{"router":{"decider":"zai/x","workerCandidates":[""]}}`, wantErr: `mwp-models.json: router: workerCandidates: "" must be provider/id`},
+		{name: "worker candidate without a provider", file: `{"router":{"decider":"zai/x","workerCandidates":["zai/glm-5.4","glm-5.4"]}}`, wantErr: `mwp-models.json: router: workerCandidates: must be provider/id with both parts non-empty`},
+		{name: "empty worker candidate", file: `{"router":{"decider":"zai/x","workerCandidates":[""]}}`, wantErr: `mwp-models.json: router: workerCandidates: must be provider/id with both parts non-empty`},
 		{name: "full primary block", file: `{"router":{"enabled":true,"decider":"zai/x","retryFloorStep":0.05,"workerCandidates":["zai/glm-5.4"],"primary":{"enabled":true,"followup":0.5,"stage":0.9,"start":0.6,"veto":0.95,"stageSwitch":false,"timeoutMs":4000}}}`, wantErr: ``},
 		{name: "unknown decider mode", file: `{"router":{"decider":"zai/x","deciderMode":"judge"}}`, wantErr: `mwp-models.json: router: deciderMode: "judge" is not "complete" or "classify"`},
 		{name: "clef flash as the classify decider", file: `{"router":{"enabled":true,"decider":"cloudflare-workers-ai/@cf/cloudflare/clef-flash","deciderMode":"classify"}}`, wantErr: ``},
@@ -525,7 +530,7 @@ func TestRouterDeciderModeLayersPerField(t *testing.T) {
 	if raw, err := json.Marshal(modelconfig.DefaultRouter()); err != nil || strings.Contains(string(raw), "deciderMode") {
 		t.Fatalf("the default must omit deciderMode: %s (%v)", raw, err)
 	}
-	clef := modelconfig.Default()
+	clef := modelconfig.Config{}
 	clef.Router = &modelconfig.Router{Enabled: true, Decider: "cloudflare-workers-ai/@cf/cloudflare/clef-flash", DeciderMode: "classify"}
 	if err := clef.Validate(); err != nil {
 		t.Fatalf("a Clef-flash decider must validate: %v", err)

@@ -40,7 +40,7 @@ func newDecisioner(res ports.ClassifyResult) *decisioner {
 }
 
 func classifyRouter() modelconfig.Router {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	cfg.Decider = clefFlash
 	cfg.DeciderMode = modelconfig.DeciderModeClassify
 	return cfg
@@ -359,7 +359,7 @@ func TestDeciderReadyFollowsTheDeciderMode(t *testing.T) {
 	chat := &decisioner{Fake: portstest.New("", "")}
 	chat.FindFn = func(_, _ string) (ports.ModelRef, bool) { return ports.ModelRef{}, false }
 	classify := classifyRouter()
-	complete := modelconfig.DefaultRouter()
+	complete := testRouter()
 	complete.Decider = clefFlash
 	if !DeciderReady(chat, classify) {
 		t.Fatal("classify mode must accept any models that implement ModelClassifier, even when Find does not list the decider")
@@ -376,7 +376,7 @@ func TestDeciderReadyFollowsTheDeciderMode(t *testing.T) {
 	if !DeciderReady(chat, complete) {
 		t.Fatal("complete mode must accept a found chat model")
 	}
-	bare := modelconfig.DefaultRouter()
+	bare := testRouter()
 	bare.Decider = "glm-5.3-flash"
 	if DeciderReady(chat, bare) {
 		t.Fatal("a decider without a provider is never ready")

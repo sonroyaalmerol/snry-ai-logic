@@ -278,7 +278,7 @@ func TestToolsList(t *testing.T) {
 }
 
 func TestToolsListFromEngineDescribe(t *testing.T) {
-	desc := engine.Describe(modelconfig.Default())
+	desc := engine.Describe(modelconfig.Config{})
 	if len(desc.Tools) != 5 {
 		t.Fatalf("engine describes %d tools", len(desc.Tools))
 	}

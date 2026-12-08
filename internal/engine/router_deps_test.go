@@ -42,7 +42,7 @@ func TestEngineWiresTheRouterIntoTheWorkers(t *testing.T) {
 		},
 	}
 	must(t, router.WriteSnapshot(router.SnapshotPath(e.agentDir), snap))
-	cfg := modelconfig.Default()
+	cfg := testPrefs()
 	cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash"}
 	deciderCalls := 0
 	e.fake.CompleteFn = func(_ context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {

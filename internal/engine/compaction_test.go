@@ -16,7 +16,6 @@ import (
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
@@ -37,7 +36,7 @@ type compactEnv struct {
 	doer      availability.Doer
 	endpoints availability.Endpoints
 
-	models modelconfig.Compaction
+	prefs []string
 
 	mu              sync.Mutex
 	zaiUsed         float64
@@ -55,9 +54,10 @@ type compactEnv struct {
 func newCompactEnv(t *testing.T) *compactEnv {
 	t.Helper()
 	agentDir := t.TempDir()
-	e := &compactEnv{t: t, agentDir: agentDir, models: modelconfig.Default().Compaction, ollamaRemaining: 80}
+	e := &compactEnv{t: t, agentDir: agentDir, prefs: []string{"zai/" + dedicatedID, "zai/" + alternateID}, ollamaRemaining: 80}
 	e.startQuotaServer()
 	e.fake = portstest.New(agentDir, t.TempDir())
+	e.listModels("zai/"+dedicatedID, "zai/"+alternateID)
 	e.fake.NowFn = func() time.Time { return fixedNow }
 	e.fake.APIKeyFn = func(context.Context, string) (string, error) { return mockKey, nil }
 	e.fake.CompleteFn = func(ctx context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {
@@ -114,9 +114,24 @@ func (e *compactEnv) startQuotaServer() {
 	e.endpoints = availability.Endpoints{GLM: srv.URL + "/glm", Mimo: srv.URL + "/mimo"}
 }
 
+func (e *compactEnv) listModels(keys ...string) {
+	e.t.Helper()
+	models := make([]ports.Model, 0, len(keys))
+	for _, key := range keys {
+		provider, id, _ := strings.Cut(key, "/")
+		models = append(models, ports.Model{Provider: provider, ID: id})
+	}
+	e.fake.AvailableFn = func(context.Context) ([]ports.Model, error) { return models, nil }
+}
+
 func (e *compactEnv) run(ctx context.Context, ev engine.CompactionEvent) engine.CompactionResult {
 	e.t.Helper()
-	return engine.BeforeCompact(ctx, e.fake, e.doer, e.endpoints, e.models, ev)
+	return engine.BeforeCompact(ctx, e.fake, e.doer, e.endpoints, e.prefs, ev)
+}
+
+func (e *compactEnv) prefer(keys ...string) {
+	e.listModels(keys...)
+	e.prefs = keys
 }
 
 func manual() engine.CompactionEvent {
@@ -143,6 +158,13 @@ func (e *compactEnv) selectLabels() [][]string {
 	return out
 }
 
+func (e *compactEnv) lastNotify() string {
+	if len(e.fake.Notifies) == 0 {
+		return ""
+	}
+	return e.fake.Notifies[len(e.fake.Notifies)-1].Message
+}
+
 func (e *compactEnv) replacement() *availability.Replacement {
 	e.t.Helper()
 	saved, err := availability.LoadReplacement(e.agentDir, availability.RoleCompaction)
@@ -159,6 +181,11 @@ func expectCancelled(t *testing.T, res engine.CompactionResult, reason string) {
 		t.Fatalf("cancelled result must be empty, got %+v", res)
 	}
 }
+
+const (
+	noEligible = "no eligible dedicated compaction model selected (preferred: zai/glm-5.3-flash or zai/glm-5.4)"
+	failed     = "zai/glm-5.3-flash failed or is unavailable"
+)
 
 func expectLastNotify(t *testing.T, fake *portstest.Fake, reason string) {
 	t.Helper()
@@ -207,17 +234,23 @@ func TestGuardrails_CompactionFailClosed(t *testing.T) {
 		t.Fatalf("non-manual compaction inside a stage session must cancel silently, got %+v", e.fake.Notifies)
 	}
 	e.setPrimary(dedicatedID)
+	e.mu.Lock()
+	e.zaiUsed = 100
+	e.mu.Unlock()
 	res := e.run(ctx, manual())
-	expectCancelled(t, res, "no eligible dedicated Z.ai model selected")
-	expectLastNotify(t, e.fake, "no eligible dedicated Z.ai model selected")
+	expectCancelled(t, res, noEligible)
+	expectLastNotify(t, e.fake, noEligible)
 	if got := e.requestCount(); got != 0 {
 		t.Fatalf("requests = %d, want 0 while no eligible dedicated model exists", got)
 	}
 
+	e.mu.Lock()
+	e.zaiUsed = 0
+	e.mu.Unlock()
 	e.setPrimary(alternateID)
 	res = e.run(ctx, manual())
-	expectCancelled(t, res, "Z.ai GLM-5.3-Flash failed or is unavailable")
-	expectLastNotify(t, e.fake, "Z.ai GLM-5.3-Flash failed or is unavailable")
+	expectCancelled(t, res, "quota")
+	expectLastNotify(t, e.fake, "quota")
 	if got := e.requestCount(); got != 1 {
 		t.Fatalf("requests = %d, want 1 after the failed summary request", got)
 	}
@@ -229,21 +262,24 @@ func TestGuardrails_CompactionFailClosed(t *testing.T) {
 	}
 
 	e.fake.SetHasUI(true)
+	e.mu.Lock()
+	e.zaiUsed = 100
+	e.mu.Unlock()
 	e.setPrimary(dedicatedID)
 	res = e.run(ctx, manual())
-	expectCancelled(t, res, "no eligible dedicated Z.ai model selected")
-	expectLastNotify(t, e.fake, "no eligible dedicated Z.ai model selected")
+	expectCancelled(t, res, noEligible)
+	expectLastNotify(t, e.fake, noEligible)
 	if got := e.requestCount(); got != 1 {
 		t.Fatalf("requests = %d, want 1: choosing Wait sends no request", got)
 	}
-	if got := e.selectLabels(); !sameLabels(got, []string{"zai/glm-5.4", "Wait"}) {
-		t.Fatalf("picker options = %v, want [[zai/glm-5.4 Wait]]", got)
+	if got := e.selectLabels(); !sameLabels(got, []string{"Wait"}) {
+		t.Fatalf("picker options = %v, want only Wait: the depleted dedicated model is the failed one", got)
 	}
 	saved := e.replacement()
 	if saved == nil {
 		t.Fatal("expected the compaction replacement state to be saved")
 	}
-	want := availability.Replacement{Original: "zai/glm-5.3-flash", CheckAfter: fixedNow.UnixMilli()}
+	want := availability.Replacement{Original: "zai/" + alternateID, CheckAfter: fixedNow.UnixMilli()}
 	if *saved != want {
 		t.Fatalf("saved replacement = %+v, want %+v", *saved, want)
 	}
@@ -394,8 +430,8 @@ func TestBeforeCompactStopReasons(t *testing.T) {
 		e.setPrimary(alternateID)
 		e.response = ports.CompleteResponse{StopReason: "error", ErrorMessage: "429 quota reached"}
 		res := e.run(context.Background(), manual())
-		expectCancelled(t, res, "Z.ai did not complete (error)")
-		expectLastNotify(t, e.fake, "Z.ai did not complete (error)")
+		expectCancelled(t, res, "zai/glm-5.3-flash did not complete (error)")
+		expectLastNotify(t, e.fake, "zai/glm-5.3-flash did not complete (error)")
 		if got := e.selectLabels(); !sameLabels(got, []string{"Wait"}) {
 			t.Fatalf("picker options = %v, want only Wait because the zai pool is blocked", got)
 		}
@@ -411,13 +447,13 @@ func TestBeforeCompactStopReasons(t *testing.T) {
 		e.setPrimary(alternateID)
 		e.response = ports.CompleteResponse{StopReason: "error", ErrorMessage: "syntax error in summary"}
 		res := e.run(context.Background(), manual())
-		expectCancelled(t, res, "Z.ai did not complete (error)")
-		expectLastNotify(t, e.fake, "Z.ai did not complete (error)")
+		expectCancelled(t, res, "zai/glm-5.3-flash did not complete (error)")
+		expectLastNotify(t, e.fake, "zai/glm-5.3-flash did not complete (error)")
 
 		e.response = ports.CompleteResponse{StopReason: "length"}
 		res = e.run(context.Background(), manual())
-		expectCancelled(t, res, "Z.ai did not complete (length)")
-		expectLastNotify(t, e.fake, "Z.ai did not complete (length)")
+		expectCancelled(t, res, "zai/glm-5.3-flash did not complete (length)")
+		expectLastNotify(t, e.fake, "zai/glm-5.3-flash did not complete (length)")
 
 		if len(e.selects) != 0 {
 			t.Fatalf("no picker may open, got %v", e.selects)
@@ -436,8 +472,8 @@ func TestBeforeCompactStopReasons(t *testing.T) {
 		for _, content := range [][]ports.ContentBlock{nil, {{Type: "text", Text: " \n\t "}}, {{Type: "thinking", Text: "x"}}} {
 			e.response = ports.CompleteResponse{StopReason: "stop", Content: content}
 			res := e.run(context.Background(), manual())
-			expectCancelled(t, res, "Z.ai returned an empty summary")
-			expectLastNotify(t, e.fake, "Z.ai returned an empty summary")
+			expectCancelled(t, res, "zai/glm-5.3-flash returned an empty summary")
+			expectLastNotify(t, e.fake, "zai/glm-5.3-flash returned an empty summary")
 		}
 	})
 }
@@ -448,8 +484,8 @@ func TestBeforeCompactRequestFailure(t *testing.T) {
 		e.setPrimary(alternateID)
 		e.err = errors.New("HTTP 429")
 		res := e.run(context.Background(), manual())
-		expectCancelled(t, res, "Z.ai GLM-5.3-Flash failed or is unavailable")
-		expectLastNotify(t, e.fake, "Z.ai GLM-5.3-Flash failed or is unavailable")
+		expectCancelled(t, res, "HTTP 429")
+		expectLastNotify(t, e.fake, "HTTP 429")
 		if got := e.selectLabels(); !sameLabels(got, []string{"Wait"}) {
 			t.Fatalf("picker options = %v, want only Wait", got)
 		}
@@ -465,8 +501,8 @@ func TestBeforeCompactRequestFailure(t *testing.T) {
 		e.setPrimary(alternateID)
 		e.err = errors.New("socket hang up")
 		res := e.run(context.Background(), manual())
-		expectCancelled(t, res, "Z.ai GLM-5.3-Flash failed or is unavailable")
-		expectLastNotify(t, e.fake, "Z.ai GLM-5.3-Flash failed or is unavailable")
+		expectCancelled(t, res, "socket hang up")
+		expectLastNotify(t, e.fake, "socket hang up")
 		if len(e.selects) != 0 || e.replacement() != nil {
 			t.Fatalf("no picker or replacement expected, got %v %+v", e.selects, e.replacement())
 		}
@@ -477,7 +513,7 @@ func TestBeforeCompactRequestFailure(t *testing.T) {
 		e.setPrimary(alternateID)
 		e.err = errors.New("insufficient balance")
 		res := e.run(context.Background(), manual())
-		expectCancelled(t, res, "Z.ai GLM-5.3-Flash failed or is unavailable")
+		expectCancelled(t, res, "insufficient balance")
 		if got := e.selectLabels(); !sameLabels(got, []string{"Wait"}) {
 			t.Fatalf("picker options = %v, want only Wait for a quota failure", got)
 		}
@@ -567,10 +603,10 @@ func TestBeforeCompactDepletedDedicatedModel(t *testing.T) {
 	e.zaiUsed = 100
 	e.mu.Unlock()
 	res := e.run(context.Background(), manual())
-	expectCancelled(t, res, "no eligible dedicated Z.ai model selected")
-	expectLastNotify(t, e.fake, "no eligible dedicated Z.ai model selected")
+	expectCancelled(t, res, noEligible)
+	expectLastNotify(t, e.fake, noEligible)
 	if got := e.selectLabels(); !sameLabels(got, []string{"Wait"}) {
-		t.Fatalf("picker options = %v, want only Wait while both zai candidates are depleted", got)
+		t.Fatalf("picker options = %v, want only Wait while the dedicated model is depleted", got)
 	}
 	if e.requestCount() != 0 {
 		t.Fatalf("requests = %d, want 0", e.requestCount())
@@ -609,7 +645,7 @@ func TestBeforeCompactUsesSavedReplacement(t *testing.T) {
 	e.mu.Unlock()
 	e.sent = nil
 	res = e.run(context.Background(), manual())
-	expectCancelled(t, res, "no eligible dedicated Z.ai model selected")
+	expectCancelled(t, res, noEligible)
 	if got := e.selectLabels(); !sameLabels(got, []string{"Wait"}) {
 		t.Fatalf("picker options = %v, want only Wait once the replacement is depleted too", got)
 	}
@@ -624,37 +660,19 @@ func TestBeforeCompactStorageFailureFailsClosed(t *testing.T) {
 	e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "unused"}}}
 	must(t, os.Mkdir(availability.ReplacementPath(e.agentDir, availability.RoleCompaction), 0o700))
 	res := e.run(context.Background(), manual())
-	expectCancelled(t, res, "Z.ai GLM-5.3-Flash failed or is unavailable")
-	expectLastNotify(t, e.fake, "Z.ai GLM-5.3-Flash failed or is unavailable")
+	if !res.Cancel || !strings.HasPrefix(e.lastNotify(), "Compaction cancelled: ") || !strings.HasSuffix(e.lastNotify(), "No primary-model fallback.") {
+		t.Fatalf("result = %+v, last notify = %q, want a cancel that names the storage error", res, e.lastNotify())
+	}
 	if e.requestCount() != 0 {
 		t.Fatalf("requests = %d, want 0 when the replacement state cannot be read", e.requestCount())
 	}
 }
 
 func TestBeforeCompactCustomCompactionModels(t *testing.T) {
-	t.Run("unlabelled models name the provider", func(t *testing.T) {
-		e := newCompactEnv(t)
-		e.models = modelconfig.Compaction{Original: "p1/a", Alternate: "p2/b"}
-		e.setPrimary("glm-5.4")
-		e.fake.SetHasUI(false)
-		res := e.run(context.Background(), manual())
-		expectCancelled(t, res, "no eligible dedicated p1 model selected")
-		expectLastNotify(t, e.fake, "no eligible dedicated p1 model selected")
-		if e.requestCount() != 0 {
-			t.Fatalf("requests = %d, want 0: unmetered providers are not eligible", e.requestCount())
-		}
-	})
-
 	t.Run("the alternate on another provider summarizes", func(t *testing.T) {
 		e := newCompactEnv(t)
-		e.models = modelconfig.Compaction{Original: "zai/custom-a", Alternate: "ollama-cloud/custom-b", ProviderLabel: "Label A", Label: "Alpha"}
+		e.prefer("zai/custom-a", "ollama-cloud/custom-b")
 		e.setPrimary("custom-a")
-		e.fake.SelectFn = func(_ context.Context, _ string, options []string) (string, bool) {
-			e.mu.Lock()
-			e.selects = append(e.selects, slices.Clone(options))
-			e.mu.Unlock()
-			return options[0], true
-		}
 		e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "Cross-provider summary."}}}
 
 		res := e.run(context.Background(), manual())
@@ -664,35 +682,38 @@ func TestBeforeCompactCustomCompactionModels(t *testing.T) {
 		if len(e.sent) != 1 || e.sent[0].Model != (ports.ModelRef{Provider: "ollama-cloud", ID: "custom-b"}) {
 			t.Fatalf("requests = %+v, want one request to ollama-cloud/custom-b", e.sent)
 		}
-		if got := e.selectLabels(); !sameLabels(got, []string{"ollama-cloud/custom-b", "Wait"}) {
-			t.Fatalf("picker options = %v, want [[ollama-cloud/custom-b Wait]]", got)
+		if got := e.selectLabels(); len(got) != 0 {
+			t.Fatalf("a ready dedicated model needs no picker, got %v", got)
 		}
-		want := availability.Replacement{Original: "zai/custom-a", Selected: "ollama-cloud/custom-b", CheckAfter: fixedNow.UnixMilli()}
-		if saved := e.replacement(); saved == nil || *saved != want {
-			t.Fatalf("saved replacement = %+v, want %+v", saved, want)
+		if saved := e.replacement(); saved != nil {
+			t.Fatalf("a successful compaction saves no replacement, got %+v", saved)
 		}
 
 		e.sent = nil
 		e.err = errors.New("HTTP 429")
 		res = e.run(context.Background(), manual())
-		expectCancelled(t, res, "Label A Alpha failed or is unavailable")
-		expectLastNotify(t, e.fake, "Label A Alpha failed or is unavailable")
+		expectCancelled(t, res, "HTTP 429")
+		expectLastNotify(t, e.fake, "HTTP 429")
 		if len(e.sent) != 1 || e.sent[0].Model != (ports.ModelRef{Provider: "ollama-cloud", ID: "custom-b"}) {
-			t.Fatalf("second pass requests = %+v, want the saved ollama-cloud replacement", e.sent)
+			t.Fatalf("second pass requests = %+v, want one request to ollama-cloud/custom-b", e.sent)
 		}
-		if got := e.selectLabels(); !sameLabels(got, []string{"ollama-cloud/custom-b", "Wait"}, []string{"Wait"}) {
+		if got := e.selectLabels(); !sameLabels(got, []string{"Wait"}) {
 			t.Fatalf("picker options = %v, want only Wait once the ollama-cloud pool is blocked", got)
+		}
+		want := availability.Replacement{Original: "ollama-cloud/custom-b", Blocked: "ollama-cloud/custom-b", BlockedPool: "ollama-cloud", CheckAfter: fixedNow.UnixMilli() + availability.CooldownMillis}
+		if saved := e.replacement(); saved == nil || *saved != want {
+			t.Fatalf("saved replacement = %+v, want %+v", saved, want)
 		}
 	})
 
-	t.Run("the primary is detected by id on either provider", func(t *testing.T) {
+	t.Run("the primary is left out by id on either provider", func(t *testing.T) {
 		e := newCompactEnv(t)
-		e.models = modelconfig.Compaction{Original: "zai/custom-a", Alternate: "ollama-cloud/custom-b", ProviderLabel: "Label A", Label: "Alpha"}
+		e.prefer("zai/custom-a", "ollama-cloud/custom-b")
 		e.setPrimary("Custom-B")
 		e.response = ports.CompleteResponse{StopReason: "error", ErrorMessage: "syntax error in summary"}
 		res := e.run(context.Background(), manual())
-		expectCancelled(t, res, "Label A did not complete (error)")
-		expectLastNotify(t, e.fake, "Label A did not complete (error)")
+		expectCancelled(t, res, "zai/custom-a did not complete (error)")
+		expectLastNotify(t, e.fake, "zai/custom-a did not complete (error)")
 		if e.requestCount() != 1 {
 			t.Fatalf("requests = %d, want the single failed request", e.requestCount())
 		}
@@ -700,8 +721,8 @@ func TestBeforeCompactCustomCompactionModels(t *testing.T) {
 		e.sent = nil
 		e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: " "}}}
 		res = e.run(context.Background(), manual())
-		expectCancelled(t, res, "Label A returned an empty summary")
-		expectLastNotify(t, e.fake, "Label A returned an empty summary")
+		expectCancelled(t, res, "zai/custom-a returned an empty summary")
+		expectLastNotify(t, e.fake, "zai/custom-a returned an empty summary")
 		if len(e.sent) != 1 || e.sent[0].Model != (ports.ModelRef{Provider: "zai", ID: "custom-a"}) {
 			t.Fatalf("requests = %+v, want one request to zai/custom-a with the alternate excluded as primary", e.sent)
 		}
@@ -712,15 +733,67 @@ func TestBeforeCompactCustomCompactionModels(t *testing.T) {
 
 	t.Run("a depleted alternate on another provider is offered as unavailable", func(t *testing.T) {
 		e := newCompactEnv(t)
-		e.models = modelconfig.Compaction{Original: "zai/custom-a", Alternate: "ollama-cloud/custom-b", ProviderLabel: "Label A", Label: "Alpha"}
+		e.prefer("zai/custom-a", "ollama-cloud/custom-b")
 		e.setPrimary("custom-a")
 		e.mu.Lock()
 		e.ollamaRemaining = 0
 		e.mu.Unlock()
 		res := e.run(context.Background(), manual())
-		expectCancelled(t, res, "no eligible dedicated Label A Alpha model selected")
+		expectCancelled(t, res, "no eligible dedicated compaction model selected (preferred: zai/custom-a or ollama-cloud/custom-b)")
 		if got := e.selectLabels(); !sameLabels(got, []string{"Wait"}) {
 			t.Fatalf("picker options = %v, want only Wait while the alternate is depleted", got)
+		}
+	})
+
+	t.Run("without preferences every listed model is a candidate", func(t *testing.T) {
+		e := newCompactEnv(t)
+		e.listModels("ollama-cloud/mimo", "zai/glm-5.3-flash", "zai/glm-5.4")
+		e.prefs = nil
+		e.setPrimary("glm-5.4")
+		e.mu.Lock()
+		e.ollamaRemaining = 0
+		e.mu.Unlock()
+		e.fake.SelectFn = func(_ context.Context, _ string, options []string) (string, bool) {
+			e.mu.Lock()
+			e.selects = append(e.selects, slices.Clone(options))
+			e.mu.Unlock()
+			return options[0], true
+		}
+		e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "Picked from the inventory."}}}
+		res := e.run(context.Background(), manual())
+		if res.Cancel || res.Summary != "Picked from the inventory." || res.ModelID != "glm-5.3-flash" {
+			t.Fatalf("result = %+v, want the offered zai/glm-5.3-flash summary", res)
+		}
+		if got := e.selectLabels(); !sameLabels(got, []string{"zai/glm-5.3-flash", "Wait"}) {
+			t.Fatalf("picker options = %v, want the listed zai model and Wait", got)
+		}
+	})
+
+	t.Run("a preference Pi no longer lists is reported and skipped", func(t *testing.T) {
+		e := newCompactEnv(t)
+		e.listModels("zai/glm-5.3-flash", "zai/gone")
+		e.setPrimary("glm-5.4")
+		e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "Kept."}}}
+		res := e.run(context.Background(), manual())
+		if res.Cancel || res.Summary != "Kept." || res.ModelID != "glm-5.3-flash" {
+			t.Fatalf("result = %+v, want the stale preference skipped for the listed one", res)
+		}
+		if got := e.lastNotify(); got != "Pi no longer lists the compaction preferences zai/glm-5.4; update mwp-models.json" {
+			t.Fatalf("last notify = %q, want the stale-preference warning", got)
+		}
+	})
+
+	t.Run("an inventory Pi could not list cancels with that error", func(t *testing.T) {
+		e := newCompactEnv(t)
+		e.setPrimary(alternateID)
+		e.fake.AvailableFn = func(context.Context) ([]ports.Model, error) {
+			return nil, errors.New("models.json: invalid JSON")
+		}
+		res := e.run(context.Background(), manual())
+		expectCancelled(t, res, "the harness could not list its models: models.json: invalid JSON")
+		expectLastNotify(t, e.fake, "the harness could not list its models: models.json: invalid JSON")
+		if e.requestCount() != 0 || len(e.selects) != 0 {
+			t.Fatalf("nothing may be requested or picked: %d %v", e.requestCount(), e.selects)
 		}
 	})
 }

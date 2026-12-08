@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
@@ -95,7 +94,9 @@ func TestAgyReviewOutputOverflowKeepsFinalAnswer(t *testing.T) {
 		lines:  append(linesOf(filler), agyFinal),
 		result: worker.Result{Stdout: filler, Truncated: true},
 	}
-	agy := worker.NewAgyWorker(worker.Deps{Host: e.fake, Runner: sr, Doer: availability.DefaultDoer(), Endpoints: e.endpoints, Store: store, Widgets: e.widgets})
+	deps := e.deps(testPrefs(), nil, nil)
+	deps.Runner, deps.Store = sr, store
+	agy := worker.NewAgyWorker(deps)
 
 	review, err := agy.Execute(ctx, reviewParams("retry.go"), nil)
 	must(t, err)

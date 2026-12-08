@@ -54,6 +54,7 @@ type KeySource interface {
 
 type CommandOutput struct {
 	Stdout string
+	Stderr string
 	Code   int
 }
 

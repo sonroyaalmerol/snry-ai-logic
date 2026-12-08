@@ -602,7 +602,12 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 		t.Fatalf("execute exploration binding = %+v %v", blk, mutated)
 	}
 	expectBlock("agy_worker", map[string]any{"prompt": "Review", "reviewPaths": []any{"retry.go"}}, workflow.ErrExecuteWorkerReview)
-	expectBlock("agy_worker", map[string]any{"prompt": "Audit", "model": "carbon"}, workflow.ErrExecuteWorkerReview)
+	expectBlock("agy_worker", map[string]any{"prompt": "Audit", "model": "antigravity/gemini-4-carbon-medium"}, workflow.ErrExecuteWorkerReview)
+	expectBlock("agy_worker", map[string]any{"prompt": "Audit", "model": "antigravity/"}, workflow.ErrExecuteWorkerReview)
+	blk, mutated = call("agy_worker", map[string]any{"prompt": "Audit", "model": "zai/glm-5.3-flash"})
+	if blk != nil || !equalJSON(mutated, map[string]any{"prompt": "Audit", "model": "zai/glm-5.3-flash"}) {
+		t.Fatalf("execute exploration with a Pi model = %+v %v", blk, mutated)
+	}
 	expectPass("bash", map[string]any{"command": "go test ./..."})
 	expectPass("read", map[string]any{"path": "retry.go"})
 	expectPass("read", map[string]any{"path": ".git/config"})
@@ -849,7 +854,7 @@ func TestGuardrails_OnInputClearsAwaiting(t *testing.T) {
 		e.failedReview = true
 	})
 	e.runner.Reset()
-	params := `{"prompt":"Audit the retry logic","model":"hydrogen"}`
+	params := `{"prompt":"Audit the retry logic","model":"gemini-4-hydrogen-low"}`
 	exhausted, err := e.execute("agy_worker", params)
 	must(t, err)
 	if !exhausted.IsError || !strings.Contains(exhausted.Text, "Do not retry this turn") {

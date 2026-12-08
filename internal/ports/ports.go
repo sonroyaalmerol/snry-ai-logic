@@ -24,6 +24,29 @@ func (m ModelRef) Key() string {
 	return m.Provider + "/" + m.ID
 }
 
+type Model struct {
+	Provider     string `json:"provider"`
+	ID           string `json:"id"`
+	Name         string `json:"name,omitempty"`
+	ProviderName string `json:"providerName,omitempty"`
+}
+
+func (m Model) Ref() ModelRef {
+	return ModelRef{Provider: m.Provider, ID: m.ID}
+}
+
+func (m Model) Key() string {
+	return m.Ref().Key()
+}
+
+func Keys(models []Model) []string {
+	out := make([]string, 0, len(models))
+	for _, m := range models {
+		out = append(out, m.Key())
+	}
+	return out
+}
+
 type Current struct {
 	Provider string `json:"provider"`
 	ID       string `json:"id"`
@@ -120,7 +143,7 @@ type Models interface {
 	SetModel(model ModelRef) bool
 	SetThinking(level string)
 	APIKey(ctx context.Context, provider string) (string, error)
-	Available() []ModelRef
+	Available(ctx context.Context) ([]Model, error)
 	Complete(ctx context.Context, req CompleteRequest) (CompleteResponse, error)
 }
 

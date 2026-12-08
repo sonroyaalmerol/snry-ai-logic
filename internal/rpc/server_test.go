@@ -62,6 +62,7 @@ func newHarness(t *testing.T, opts ...rpc.ServerOption) *harness {
 		return ports.ModelRef{Provider: provider, ID: id}, true
 	}
 	h.fake.APIKeyFn = func(context.Context, string) (string, error) { return "mock-key", nil }
+	h.listModels("zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash")
 	h.runner = &workertest.Runner{}
 	h.runner.Handler = h.route
 	coreIn, peerOut := io.Pipe()
@@ -110,6 +111,8 @@ func (h *harness) route(call workertest.Call) (worker.Result, error) {
 	switch {
 	case call.Name == "agy" && call.Args[0] == "usage":
 		return workertest.OK(`{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"remaining_fraction":0.5}]}]}}}`), nil
+	case call.Name == "agy" && call.Args[0] == "models":
+		return workertest.OK("gemini-4-hydrogen-low\tGemini 4 Hydrogen Low\ngemini-4-carbon-medium\tGemini 4 Carbon Medium\n"), nil
 	case call.Name == "pi":
 		return workertest.OK(piResponse), nil
 	case len(call.Args) > 0 && call.Args[0] == "rev-parse":
@@ -469,7 +472,7 @@ func TestServerScoutStreamsToolUpdates(t *testing.T) {
 	if key.Token != "tool-scout" || string(key.Params) != `{"ctx":"tool-scout","provider":"zai"}` {
 		t.Fatalf("models.apiKey = %s (ctx %q)", key.Params, key.Token)
 	}
-	if !slices.Equal(h.runner.Names(), []string{"git", "pi"}) {
+	if !slices.Equal(h.runner.Names(), []string{"agy", "git", "pi"}) {
 		t.Fatalf("commands = %v", h.runner.Names())
 	}
 }
@@ -517,8 +520,8 @@ func TestServerBeforeCompact(t *testing.T) {
 
 func TestServerAgentEndAndSettledPickReplacement(t *testing.T) {
 	h := newHarness(t)
-	h.fake.AvailableFn = func() []ports.ModelRef {
-		return []ports.ModelRef{{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"}}
+	h.fake.AvailableFn = func(context.Context) ([]ports.Model, error) {
+		return []ports.Model{{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"}}, nil
 	}
 	h.fake.SelectFn = func(_ context.Context, _ string, options []string) (string, bool) {
 		return options[0], true

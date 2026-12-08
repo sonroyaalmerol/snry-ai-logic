@@ -1,13 +1,10 @@
 package install
 
 import (
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"path/filepath"
 	"strings"
-
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 )
 
 const (
@@ -49,18 +46,7 @@ func (Pi) Plan(env Env, opts Options, rec TargetRecord) ([]Op, error) {
 		ops = append(ops, Op{Kind: OpFile, Path: filepath.Join(adapter, name), Asset: piAdapterDir + "/" + name})
 	}
 	ops = append(ops, Op{Kind: OpLink, Path: filepath.Join(rec.AgentDir, "extensions", piExtension), Target: adapter})
-	ops, err := appendContracts(ops, env, rec.AgentDir)
-	if err != nil {
-		return nil, err
-	}
-	if opts.WriteModels {
-		op, err := modelsFile(rec.AgentDir)
-		if err != nil {
-			return nil, err
-		}
-		ops = append(ops, op)
-	}
-	return ops, nil
+	return appendContracts(ops, env, rec.AgentDir)
 }
 
 func appendContracts(ops []Op, env Env, root string) ([]Op, error) {
@@ -73,12 +59,4 @@ func appendContracts(ops []Op, env Env, root string) ([]Op, error) {
 		return nil
 	})
 	return ops, err
-}
-
-func modelsFile(root string) (Op, error) {
-	data, err := json.MarshalIndent(modelconfig.Default(), "", "\t")
-	if err != nil {
-		return Op{}, err
-	}
-	return Op{Kind: OpFile, Keep: true, Path: filepath.Join(root, modelconfig.FileName), Data: append(data, '\n')}, nil
 }

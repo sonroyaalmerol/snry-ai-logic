@@ -34,7 +34,11 @@ func (e *Engine) onSettledAvailability(ctx context.Context, aborted bool) {
 	if saved != nil && saved.Selected == ended.Model {
 		original = saved.Original
 	}
-	candidates := availability.PrimaryCandidates(e.host.Models(), e.doer, e.cfg.Endpoints, original, ended.Model, e.cfg.Models.Preferences)
+	candidates, err := availability.PrimaryCandidates(ctx, e.host.Models(), e.doer, e.cfg.Endpoints, original, ended.Model, e.cfg.Models.Preferences)
+	if err != nil {
+		e.notifyModelsUnavailable(err)
+		return
+	}
 	selected, err := availability.ChooseReplacement(ctx, e.host, availability.RolePrimary, original, ended.Model, candidates, ended.Reason, true)
 	if err != nil {
 		return
@@ -57,7 +61,14 @@ func (e *Engine) onInputAvailability(ctx context.Context, ev InputEvent) bool {
 	current := e.currentKey()
 	if current == "" {
 		unresolved := availability.UnconfiguredPrimary
-		candidates := availability.PrimaryCandidates(e.host.Models(), e.doer, e.cfg.Endpoints, unresolved, unresolved, e.cfg.Models.Preferences)
+		candidates, err := availability.PrimaryCandidates(ctx, e.host.Models(), e.doer, e.cfg.Endpoints, unresolved, unresolved, e.cfg.Models.Preferences)
+		if err != nil {
+			if e.host.UI().HasUI() {
+				e.notifyModelsUnavailable(err)
+				e.host.UI().Notify(ports.LevelWarning, availability.NotifyNoPrimaryPromptNotSent)
+			}
+			return true
+		}
 		selected, err := availability.ChooseReplacement(ctx, e.host, role, unresolved, unresolved, candidates, availability.FailureNoActiveModel, false)
 		if err != nil {
 			return false
@@ -70,7 +81,11 @@ func (e *Engine) onInputAvailability(ctx context.Context, ev InputEvent) bool {
 	if saved == nil || (current != saved.Original && current != saved.Selected) {
 		return false
 	}
-	candidates := availability.PrimaryCandidates(e.host.Models(), e.doer, e.cfg.Endpoints, saved.Original, current, e.cfg.Models.Preferences)
+	candidates, err := availability.PrimaryCandidates(ctx, e.host.Models(), e.doer, e.cfg.Endpoints, saved.Original, current, e.cfg.Models.Preferences)
+	if err != nil {
+		e.notifyModelsUnavailable(err)
+		return false
+	}
 	next, err := availability.ResolveModel(ctx, e.host, role, saved.Original, candidates, true)
 	if err != nil {
 		return false
@@ -82,6 +97,12 @@ func (e *Engine) onInputAvailability(ctx context.Context, ev InputEvent) bool {
 		return true
 	}
 	return false
+}
+
+func (e *Engine) notifyModelsUnavailable(err error) {
+	if e.host.UI().HasUI() {
+		e.host.UI().Notify(ports.LevelWarning, ModelsUnavailableText(err))
+	}
 }
 
 func (e *Engine) useModel(ctx context.Context, key string) bool {

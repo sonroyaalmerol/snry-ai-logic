@@ -33,7 +33,7 @@ func TestExecuteAndCommandDispatch(t *testing.T) {
 
 	var updates []string
 	e.set(func() { e.geminiRemaining = 0.5 })
-	res, err := e.engine.Execute(e.ctx, "agy_worker", "watch", json.RawMessage(`{"prompt":"Audit","model":"hydrogen"}`), func(text string) { updates = append(updates, text) })
+	res, err := e.engine.Execute(e.ctx, "agy_worker", "watch", json.RawMessage(`{"prompt":"Audit","model":"gemini-4-hydrogen-low"}`), func(text string) { updates = append(updates, text) })
 	must(t, err)
 	if res.IsError || res.Text == "" || len(updates) == 0 || res.Terminate {
 		t.Fatalf("agy_worker = %+v updates = %q", res, updates)
@@ -59,7 +59,7 @@ func TestOnBeforeCompactDelegates(t *testing.T) {
 	if !res.Cancel {
 		t.Fatalf("without a UI the dedicated summary fails closed: %+v", res)
 	}
-	e.expectNotify("warning", "Compaction cancelled: Z.ai GLM-5.3-Flash failed or is unavailable. No primary-model fallback.")
+	e.expectNotify("warning", "Compaction cancelled: complete not scripted. No primary-model fallback.")
 
 	e.fake.SetHasUI(true)
 	e.fake.CompleteFn = func(_ context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {
@@ -89,7 +89,7 @@ func TestOnBeforeCompactOutsideStage(t *testing.T) {
 	if !res.Cancel {
 		t.Fatalf("a failed dedicated summary must cancel: %+v", res)
 	}
-	e.expectNotify("warning", "Compaction cancelled: Z.ai did not complete (error). No primary-model fallback.")
+	e.expectNotify("warning", "Compaction cancelled: zai/glm-5.3-flash did not complete (error). No primary-model fallback.")
 	saved, err := availability.LoadReplacement(e.agentDir, availability.RoleCompaction)
 	must(t, err)
 	if saved == nil || saved.Blocked != "zai/glm-5.3-flash" || saved.BlockedPool != "zai" {

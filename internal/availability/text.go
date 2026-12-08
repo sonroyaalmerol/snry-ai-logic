@@ -10,6 +10,8 @@ const (
 	LabelProviderUnavailable = "provider unavailable"
 
 	DetailModelOrCredentialUnavailable = "model or credential unavailable"
+	DetailModelsUnavailable            = "the harness could not list its models"
+	DetailQuotaUnmetered               = "quota not metered"
 	DetailQuotaMeterUnavailable        = "quota meter unavailable"
 	DetailWaitingQuotaRecheck          = "waiting for quota recheck"
 

@@ -128,9 +128,9 @@ func TestAgyResolveHonoursTheEnvironmentBeforeTheHomeDefault(t *testing.T) {
 func TestAgyInstallCreatesThePluginTheLinkAndTheContracts(t *testing.T) {
 	skipWithoutSymlinks(t)
 	f := newAgyFixture(t)
-	res, err := Install(Agy{}, f.env, Options{WriteModels: true})
+	res, err := Install(Agy{}, f.env, Options{})
 	must(t, err)
-	if res.Target != "agy" || !slices.Equal(linePaths(res), append(f.wantPaths(), filepath.Join(f.state, modelconfig.FileName))) {
+	if res.Target != "agy" || !slices.Equal(linePaths(res), f.wantPaths()) {
 		t.Fatalf("install result = %+v, want the paths %s", res, strings.Join(f.wantPaths(), " "))
 	}
 	got := actions(res)
@@ -139,10 +139,6 @@ func TestAgyInstallCreatesThePluginTheLinkAndTheContracts(t *testing.T) {
 		case line.Path == f.link():
 			if line.Action != ActionLink || line.Target != f.bundle() {
 				t.Errorf("link line = %+v", line)
-			}
-		case line.Path == filepath.Join(f.state, modelconfig.FileName):
-			if line.Action != ActionInstall {
-				t.Errorf("models line = %+v", line)
 			}
 		case strings.Contains(line.Path, " ") || line.Target != "" || line.Action != ActionInstall:
 			t.Errorf("file line = %+v", line)
@@ -188,12 +184,8 @@ func TestAgyInstallCreatesThePluginTheLinkAndTheContracts(t *testing.T) {
 	if res.Record.AgentDir != f.agent || res.Record.StateDir != f.state || !slices.Equal(res.Record.Files, rec.Files) {
 		t.Errorf("result record = %+v, want the saved record", res.Record)
 	}
-	cfg, err := modelconfig.Load(f.state, nil)
-	must(t, err)
-	if !reflect.DeepEqual(cfg, modelconfig.Default()) {
-		t.Fatalf("the seeded models file must load the defaults: %+v", cfg)
-	}
-	second, err := Install(Agy{}, f.env, Options{WriteModels: true})
+	assertMissing(t, filepath.Join(f.state, modelconfig.FileName))
+	second, err := Install(Agy{}, f.env, Options{})
 	must(t, err)
 	if !slices.Equal(linePaths(second), linePaths(res)) {
 		t.Fatalf("second install = %s, want the paths of the first: %s", strings.Join(linePaths(second), " "), strings.Join(linePaths(res), " "))
@@ -304,9 +296,9 @@ func TestAgyPlanEmbedsTheBinaryPathBeforeAnythingIsWritten(t *testing.T) {
 	if !slices.Equal(paths, want) {
 		t.Fatalf("plan = %s, want %s", strings.Join(paths, " "), strings.Join(want, " "))
 	}
-	res, err := Install(Agy{}, f.env, Options{DryRun: true, WriteModels: true})
+	res, err := Install(Agy{}, f.env, Options{DryRun: true})
 	must(t, err)
-	if !slices.Equal(linePaths(res), append(slices.Clone(want), filepath.Join(f.state, modelconfig.FileName))) {
+	if !slices.Equal(linePaths(res), want) {
 		t.Fatalf("dry-run paths = %s", strings.Join(linePaths(res), " "))
 	}
 	assertMissing(t, f.prefix)
@@ -391,7 +383,9 @@ func TestAgyUninstallRemovesWhatInstallRecorded(t *testing.T) {
 	session := filepath.Join(f.state, "sessions", "abc.json")
 	writeFile(t, keep, "keep\n")
 	writeFile(t, session, "{}\n")
-	_, err := Install(Agy{}, f.env, Options{WriteModels: true})
+	modelsFile := filepath.Join(f.state, modelconfig.FileName)
+	writeFile(t, modelsFile, "{\"scouts\":[\"zai/custom-flash\"]}\n")
+	_, err := Install(Agy{}, f.env, Options{})
 	must(t, err)
 	res, err := Uninstall(Agy{}, f.env, Options{})
 	must(t, err)
@@ -412,10 +406,9 @@ func TestAgyUninstallRemovesWhatInstallRecorded(t *testing.T) {
 	assertMissing(t, filepath.Join(f.state, "workflows", "mwp", "workers"))
 	assertFile(t, keep, "keep\n", 0o600)
 	assertFile(t, session, "{}\n", 0o600)
-	models, err := os.ReadFile(filepath.Join(f.state, modelconfig.FileName))
-	must(t, err)
-	if string(models) == "" || got[filepath.Join(f.state, modelconfig.FileName)] != "" {
-		t.Errorf("the seeded models file must stay without an action: %q", models)
+	assertFile(t, modelsFile, "{\"scouts\":[\"zai/custom-flash\"]}\n", 0o600)
+	if got[modelsFile] != "" {
+		t.Errorf("the operator's models file must stay without an action: %s", got[modelsFile])
 	}
 	for _, dir := range []string{f.agent, f.state, filepath.Join(f.state, "workflows"), filepath.Join(f.state, "workflows", "mwp"), filepath.Join(f.state, "sessions")} {
 		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
@@ -433,7 +426,7 @@ func TestAgyUninstallRemovesWhatInstallRecorded(t *testing.T) {
 func TestAgyUninstallKeepsTheStateDirWithoutAManifestAndDriesRun(t *testing.T) {
 	skipWithoutSymlinks(t)
 	f := newAgyFixture(t)
-	_, err := Install(Agy{}, f.env, Options{WriteModels: true})
+	_, err := Install(Agy{}, f.env, Options{})
 	must(t, err)
 	before := snapshot(t, f.root)
 	dry, err := Uninstall(Agy{}, f.env, Options{DryRun: true})

@@ -3,6 +3,7 @@ package availability
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -254,15 +255,15 @@ func TestModelCandidatesAndExtraCap(t *testing.T) {
 		return "key", nil
 	}
 
-	avail := []ports.ModelRef{
-		{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"},
+	avail := []ports.Model{
+		{Provider: "ollama-cloud", ID: "mimo-v2.6-flash", Name: "Mimo"},
 		{Provider: "zai", ID: "glm-5.3-flash"},
 	}
 	for i := range 20 {
-		avail = append(avail, ports.ModelRef{Provider: "custom", ID: fmt.Sprintf("m-%02d", i)})
+		avail = append(avail, ports.Model{Provider: "custom", ID: fmt.Sprintf("m-%02d", i)})
 	}
-	fake.AvailableFn = func() []ports.ModelRef {
-		return avail
+	fake.AvailableFn = func(context.Context) ([]ports.Model, error) {
+		return avail, nil
 	}
 
 	endpoints := Endpoints{
@@ -271,12 +272,15 @@ func TestModelCandidatesAndExtraCap(t *testing.T) {
 		Go:   srv.URL + "/go",
 	}
 
-	prim := PrimaryCandidates(fake.Models(), srv.Client(), endpoints, "zai/glm-5.4", "zai/glm-5.4", []string{
+	prim, err := PrimaryCandidates(context.Background(), fake.Models(), srv.Client(), endpoints, "zai/glm-5.4", "zai/glm-5.4", []string{
 		"zai/glm-5.3-flash",
 		"zai/glm-5.4",
 		"ollama-cloud/mimo-v2.6-flash",
 		"opencode-go/mimo-v2.6-flash",
 	})
+	if err != nil {
+		t.Fatalf("PrimaryCandidates err = %v", err)
+	}
 	if len(prim) != 1+2+MaxExtraCandidates {
 		t.Fatalf("len(PrimaryCandidates) = %d, want %d", len(prim), 1+2+MaxExtraCandidates)
 	}
@@ -298,8 +302,8 @@ func TestModelCandidatesAndExtraCap(t *testing.T) {
 	}
 
 	unmetered, err := prim[3].Availability(ctx)
-	if err != nil || unmetered != (Availability{Status: StatusUnknown, Detail: DetailQuotaMeterUnavailable}) {
-		t.Fatalf("unmetered availability = (%+v, %v)", unmetered, err)
+	if err != nil || unmetered != (Availability{Status: StatusReady, Detail: DetailQuotaUnmetered}) {
+		t.Fatalf("a listed model without a quota meter is ready: (%+v, %v)", unmetered, err)
 	}
 
 	noAuth := ModelCandidates(fake.Models(), srv.Client(), endpoints, []string{"noauth/m1"})
@@ -309,13 +313,43 @@ func TestModelCandidatesAndExtraCap(t *testing.T) {
 	}
 }
 
+func TestPrimaryCandidatesNeedAListedInventory(t *testing.T) {
+	fake := portstest.New(t.TempDir(), t.TempDir())
+	fake.APIKeyFn = func(context.Context, string) (string, error) { return "key", nil }
+	fake.AvailableFn = func(context.Context) ([]ports.Model, error) {
+		return nil, errors.New("models.json: invalid JSON")
+	}
+	candidates, err := PrimaryCandidates(context.Background(), fake.Models(), nil, Endpoints{}, "zai/glm-5.4", "zai/glm-5.4", []string{"ollama-cloud/mimo-v2.6-flash"})
+	if err == nil || err.Error() != DetailModelsUnavailable+": models.json: invalid JSON" || candidates != nil {
+		t.Fatalf("an inventory the harness could not list must surface its error and offer nothing: (%q, %v)", keysOf(candidates), err)
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	fake.AvailableFn = func(ctx context.Context) ([]ports.Model, error) { return nil, ctx.Err() }
+	if _, err = PrimaryCandidates(cancelled, fake.Models(), nil, Endpoints{}, "a/b", "a/b", nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a cancelled listing must surface cancellation: %v", err)
+	}
+	withoutHost, err := PrimaryCandidates(context.Background(), nil, nil, Endpoints{}, "zai/glm-5.4", "zai/glm-5.4", []string{"ollama-cloud/mimo-v2.6-flash"})
+	if err != nil || !slices.Equal(keysOf(withoutHost), []string{"zai/glm-5.4"}) {
+		t.Fatalf("without a host only the current model is a candidate, since nothing lists the preferences: (%+v, %v)", keysOf(withoutHost), err)
+	}
+}
+
+func keysOf(candidates []Candidate) []string {
+	out := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		out = append(out, c.Key)
+	}
+	return out
+}
+
 func TestPrimaryCandidateKeysFollowPreferences(t *testing.T) {
-	available := []ports.ModelRef{
-		{Provider: "custom", ID: "x"},
-		{Provider: "zai", ID: "glm-5.3-flash"},
-		{Provider: "zai", ID: "glm-5.3-flash"},
-		{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"},
-		{Provider: "custom", ID: "y"},
+	available := []string{
+		"custom/x",
+		"zai/glm-5.3-flash",
+		"zai/glm-5.3-flash",
+		"ollama-cloud/mimo-v2.6-flash",
+		"custom/y",
 	}
 	preferences := []string{"opencode-go/mimo-v2.6-flash", "ollama-cloud/mimo-v2.6-flash", "zai/glm-5.3-flash"}
 	got := PrimaryCandidateKeys(available, "orig/a", "cur/b", preferences)
@@ -330,9 +364,9 @@ func TestPrimaryCandidateKeysFollowPreferences(t *testing.T) {
 		t.Fatalf("PrimaryCandidateKeys without preferences = %q, want %q", got, want)
 	}
 
-	many := make([]ports.ModelRef, 0, MaxExtraCandidates+5)
+	many := make([]string, 0, MaxExtraCandidates+5)
 	for i := range MaxExtraCandidates + 5 {
-		many = append(many, ports.ModelRef{Provider: "custom", ID: fmt.Sprintf("m-%02d", i)})
+		many = append(many, fmt.Sprintf("custom/m-%02d", i))
 	}
 	got = PrimaryCandidateKeys(many, "orig/a", "cur/b", nil)
 	if len(got) != 2+MaxExtraCandidates {

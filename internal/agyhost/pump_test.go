@@ -16,7 +16,7 @@ import (
 func TestDrainIsBounded(t *testing.T) {
 	f := newFixture(t)
 	host, _ := f.start()
-	ex := &fakeExecutor{desc: engine.Describe(modelconfig.Default())}
+	ex := &fakeExecutor{desc: engine.Describe(modelconfig.Config{})}
 	for i := range agyhost.MaxDrainSteps + 4 {
 		host.Session().SendUserMessage(fmt.Sprintf("Instruction %d", i), ports.SendOpts{})
 	}
@@ -76,7 +76,7 @@ func TestDrainIsBounded(t *testing.T) {
 func TestDrainHonoursCancelledContext(t *testing.T) {
 	f := newFixture(t)
 	host, _ := f.start()
-	ex := &fakeExecutor{desc: engine.Describe(modelconfig.Default())}
+	ex := &fakeExecutor{desc: engine.Describe(modelconfig.Config{})}
 	host.Session().SendUserMessage("First", ports.SendOpts{})
 	host.Session().SendUserMessage("Second", ports.SendOpts{})
 	ctx, cancel := context.WithCancel(f.ctx)

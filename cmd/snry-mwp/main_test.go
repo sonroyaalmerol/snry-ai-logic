@@ -118,7 +118,7 @@ func TestDescribe(t *testing.T) {
 	if err := json.Unmarshal(golden, &desc); err != nil {
 		t.Fatalf("golden describe is not json: %v", err)
 	}
-	want := engine.Describe(modelconfig.Default())
+	want := engine.Describe(modelconfig.Config{})
 	if !reflect.DeepEqual(desc, want) || !strings.HasSuffix(string(golden), "}\n") {
 		t.Fatalf("describe = %s, want %+v and one trailing newline", golden, want)
 	}
@@ -135,23 +135,23 @@ func TestDescribeAgentDir(t *testing.T) {
 	bin := build(t)
 	dir := t.TempDir()
 	path := filepath.Join(dir, modelconfig.FileName)
-	must(t, os.WriteFile(path, []byte(`{"scouts":[]}`), 0o600))
+	must(t, os.WriteFile(path, []byte(`{"scouts":["zz"]}`), 0o600))
 	got := runBin(t, bin, "", cmdDescribe, flagAgentDir, dir)
-	if got.Code != exitFail || got.Stdout != "" || got.Stderr != "mwp-models.json: scouts must not be empty\n" {
+	if got.Code != exitFail || got.Stdout != "" || got.Stderr != "mwp-models.json: scouts: \"zz\": must be provider/id with both parts non-empty\n" {
 		t.Fatalf("describe with an invalid file = %+v, want exit %d, no stdout and the reason on stderr", got, exitFail)
 	}
-	must(t, os.WriteFile(path, []byte(`{"scouts":[{"alias":"zz","model":"zai/custom-flash","providerLabel":"Z.ai","label":"Custom"}]}`), 0o600))
+	must(t, os.WriteFile(path, []byte(`{"scouts":["zai/custom-flash"],"antigravity":["gemini-x"],"reviewer":["prov/custom-reviewer"]}`), 0o600))
 	got = runBin(t, bin, "", cmdDescribe, flagAgentDir, dir)
 	if got.Code != exitOK || got.Stderr != "" || !strings.HasSuffix(got.Stdout, "}\n") {
 		t.Fatalf("describe with a custom file = %+v", got)
 	}
-	for _, want := range []string{`"enum":["hydrogen","carbon","zz"]`, "Z.ai Custom first", "request zz (Z.ai). Review: hydrogen (default) or carbon"} {
+	for _, want := range []string{`"model":{"type":"string","minLength":1,"maxLength":200,"description":`, "zai/custom-flash first, then the other preferred scouts", "the first listed review preference (Antigravity gemini-x; reviewer prov/custom-reviewer)", "Models come from what Pi and the agy CLI list"} {
 		if !strings.Contains(got.Stdout, want) {
 			t.Fatalf("describe with a custom file lacks %q: %s", want, got.Stdout)
 		}
 	}
-	if strings.Contains(got.Stdout, `"glm"`) {
-		t.Fatalf("describe with a custom scout chain still lists the default scouts: %s", got.Stdout)
+	if strings.Contains(got.Stdout, `"zz"`) {
+		t.Fatalf("describe with a custom file must not carry a stale or invalid entry: %s", got.Stdout)
 	}
 	if plain := runBin(t, bin, dir, cmdDescribe); plain.Code != exitOK || strings.Contains(plain.Stdout, `"zz"`) {
 		t.Fatalf("describe without --agent-dir must ignore the current directory: %+v", plain)

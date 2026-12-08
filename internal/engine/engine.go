@@ -104,7 +104,6 @@ type Engine struct {
 }
 
 func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Config) *Engine {
-	cfg.Models = cfg.Models.OrDefault()
 	agentDir := cfg.AgentDir
 	if agentDir == "" && host != nil {
 		agentDir = host.Env().AgentDir()
@@ -128,6 +127,7 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 			OllamaExtension: cfg.OllamaExtension,
 			Models:          cfg.Models,
 		},
+		Agy:       worker.NewAgyCatalog(runner),
 		Escalator: router.NewEscalator(),
 	}
 	return &Engine{
@@ -145,7 +145,7 @@ func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Conf
 }
 
 func Describe(models modelconfig.Config) Description {
-	return Description{Tools: toolSpecs(models.OrDefault()), Commands: commandSpecs()}
+	return Description{Tools: toolSpecs(models), Commands: commandSpecs()}
 }
 
 func (e *Engine) Describe() Description {

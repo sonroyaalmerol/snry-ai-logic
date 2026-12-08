@@ -14,6 +14,12 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 )
 
+func testRouter() modelconfig.Router {
+	router := modelconfig.DefaultRouter()
+	router.Decider = "zai/glm-5.3-flash"
+	return router
+}
+
 var fixedNow = time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
 
 func writeSnapshot(t *testing.T, snap Snapshot) string {
@@ -37,7 +43,7 @@ func TestOrderDegradesWithoutASnapshot(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	models := newScripted(`{"c":"coding","p":1}`)
-	deps := Deps{Cfg: modelconfig.DefaultRouter(), Models: models, AgentDir: dir, Now: func() time.Time { return fixedNow }}
+	deps := Deps{Cfg: testRouter(), Models: models, AgentDir: dir, Now: func() time.Time { return fixedNow }}
 
 	decision := Order(ctx, deps, "plan", "Explain the parser", []string{"zai/glm-5.4", "antigravity/gemini-4-carbon-medium"})
 	if decision.Ranked != nil || decision.Dist != nil || decision.Source != "" {
@@ -60,7 +66,7 @@ func TestOrderDegradesWithoutASnapshot(t *testing.T) {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		deps := Deps{Cfg: modelconfig.DefaultRouter(), Models: newScripted(`{"c":"coding","p":1}`), Now: func() time.Time { return fixedNow }}
+		deps := Deps{Cfg: testRouter(), Models: newScripted(`{"c":"coding","p":1}`), Now: func() time.Time { return fixedNow }}
 		deps.Cfg.DataPath = path
 		decision = Order(ctx, deps, "plan", "Explain the parser", []string{"zai/glm-5.4"})
 		if decision.Ranked != nil || len(decision.Notes) != 1 || !strings.HasPrefix(decision.Notes[0], "router: LiveBench snapshot at "+path+" is unusable: ") || !strings.HasSuffix(decision.Notes[0], "; keeping the configured order") {
@@ -92,7 +98,7 @@ func TestOrderStaleSnapshotAddsANote(t *testing.T) {
 			snap := testSnapshot()
 			snap.Fetched = tc.fetched
 			path := writeSnapshot(t, snap)
-			cfg := modelconfig.DefaultRouter()
+			cfg := testRouter()
 			cfg.DataPath, cfg.StaleDays = path, tc.days
 			deps := Deps{Cfg: cfg, Models: newScripted(`{"c":"coding","p":1}`), Classifier: NewClassifier(), Now: func() time.Time { return fixedNow }}
 			decision := Order(ctx, deps, "plan", "Explain the parser", []string{"prov/strong", "prov/cheap"})
@@ -138,7 +144,7 @@ func TestOrderRanksCandidatesWithCostsAndQuota(t *testing.T) {
 	snap := testSnapshot()
 	snap.Fetched = fixedNow
 	path := writeSnapshot(t, snap)
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	cfg.DataPath = path
 	cfg.Aliases = map[string]string{"antigravity/gemini-4-carbon-medium": "strong", "zai/glm-5.4": "strong", "ollama-cloud/kimi-k2.7-code": "cheap"}
 
@@ -257,7 +263,7 @@ func TestOrderUsesTheDefaultPathAndClassifier(t *testing.T) {
 	if err := WriteSnapshot(SnapshotPath(dir), snap); err != nil {
 		t.Fatal(err)
 	}
-	deps := Deps{Cfg: modelconfig.DefaultRouter(), Models: newScripted(`{"c":"coding","p":1}`), AgentDir: dir, Now: func() time.Time { return fixedNow }}
+	deps := Deps{Cfg: testRouter(), Models: newScripted(`{"c":"coding","p":1}`), AgentDir: dir, Now: func() time.Time { return fixedNow }}
 	decision := Order(ctx, deps, "research", "Map the architecture", []string{"prov/strong", "prov/cheap"})
 	if decision.Source != SourceClassifier || len(decision.Ranked) != 2 || decision.Notes[0] != "router[classifier]: prov/strong U=1.00 | prov/cheap U=0.50" {
 		t.Fatalf("decision = %+v", decision)
@@ -274,7 +280,7 @@ func TestOrderCachesTheSnapshotByMtime(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "lb.json")
 	base := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	cfg.DataPath = path
 	deps := func() Deps {
 		return Deps{Cfg: cfg, Models: newScripted(`{"c":"coding","p":1}`), Classifier: NewClassifier(), Now: func() time.Time { return fixedNow }}

@@ -20,7 +20,7 @@ const (
 	RootsTimeout = 10 * time.Second
 
 	lazyLogFmt          = "snry-mwp: workspace: %s\n"
-	ModelsFallbackFmt   = "%v; using the default model table"
+	ModelsFallbackFmt   = "%v; listing tools without model preferences"
 	NoRootsFmt          = "client reported no roots; using %s"
 	RootsUnavailableFmt = "%v; using %s"
 )
@@ -53,7 +53,7 @@ func NewLazyHandler(opts Options, roots RootsSource) *LazyHandler {
 	opts = opts.withDefaults()
 	models, err := modelconfig.Load(opts.StateDir, nil)
 	if err != nil {
-		models = modelconfig.Default()
+		models = modelconfig.Config{}
 		logLine(opts.Log, fmt.Sprintf(ModelsFallbackFmt, err))
 	}
 	return &LazyHandler{opts: opts, roots: roots, timeout: RootsTimeout, log: opts.Log, tools: exposedToolList(engine.Describe(models))}

@@ -51,7 +51,7 @@ func assertDist(t *testing.T, got map[string]float64, want map[string]float64) {
 }
 
 func TestClassifierSkipsDecisiveStages(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	models := newScripted(`{"c":"coding","p":1}`)
 	ctx := context.Background()
 
@@ -69,7 +69,7 @@ func TestClassifierSkipsDecisiveStages(t *testing.T) {
 		t.Fatalf("execute and design must be decisive by default: %v %v", Prior(cfg, "execute"), Prior(cfg, "design"))
 	}
 
-	strict := modelconfig.DefaultRouter()
+	strict := testRouter()
 	*strict.SkipThreshold = 0.9
 	if _, source := defaultClassifier.Distribution(ctx, models, strict, "execute", "Refactor the scheduler and add tests", true); source != SourceClassifier {
 		t.Fatalf("with skipThreshold 0.9 execute must be classified, source = %q", source)
@@ -80,7 +80,7 @@ func TestClassifierSkipsDecisiveStages(t *testing.T) {
 }
 
 func TestClassifierCachesByStageAndNormalizedPrompt(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	models := newScripted(`{"c":"coding","p":1}`)
 	ctx := context.Background()
 	classifier := NewClassifier()
@@ -140,7 +140,7 @@ func TestClassifierCacheIsNamespacedByDeciderAndMode(t *testing.T) {
 	if _, source := classifier.Distribution(ctx, decisioner, other, "research", prompt, true); source != SourceClassifier || len(decisioner.calls) != 2 {
 		t.Fatalf("another decider must be asked again: %q after %d calls", source, len(decisioner.calls))
 	}
-	complete := modelconfig.DefaultRouter()
+	complete := testRouter()
 	complete.Decider = cfg.Decider
 	if _, source := classifier.Distribution(ctx, chat, complete, "research", prompt, true); source != SourceClassifier || len(chat.calls) != 1 {
 		t.Fatalf("complete mode must not reuse a classify distribution: %q after %d calls", source, len(chat.calls))
@@ -156,7 +156,7 @@ func TestClassifierCacheIsNamespacedByDeciderAndMode(t *testing.T) {
 }
 
 func TestClassifierFallsBackToThePrior(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	ctx := context.Background()
 	prior := Prior(cfg, "plan")
 
@@ -206,7 +206,7 @@ func TestClassifierFallsBackToThePrior(t *testing.T) {
 }
 
 func TestClassifierRequestLimits(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	models := newScripted(`{"c":"coding","p":1}`)
 	prompt := strings.Repeat("Fix the parser. ", 800)
 	if _, source := NewClassifier().Distribution(context.Background(), models, cfg, "plan", prompt, true); source != SourceClassifier {
@@ -252,7 +252,7 @@ func TestClassifierRequestLimits(t *testing.T) {
 		t.Fatalf("short prompts must pass through whole: %+v", short.calls)
 	}
 
-	tight := modelconfig.DefaultRouter()
+	tight := testRouter()
 	tight.MaxClassifyChars = 500
 	small := newScripted(`{"c":"coding","p":1}`)
 	NewClassifier().Distribution(context.Background(), small, tight, "plan", prompt, true)
@@ -262,7 +262,7 @@ func TestClassifierRequestLimits(t *testing.T) {
 }
 
 func TestClassifierBlendsWithTheStagePrior(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	ctx := context.Background()
 	prior := map[string]float64{"reasoning": 0.6, "language": 0.4}
 
@@ -299,12 +299,12 @@ func TestClassifierBlendsWithTheStagePrior(t *testing.T) {
 		})
 	}
 
-	heavy := modelconfig.DefaultRouter()
+	heavy := testRouter()
 	*heavy.ClassifierWeight = 1
 	dist, _ := NewClassifier().Distribution(ctx, newScripted(`{"c":"coding","p":0.9,"alt":"reasoning"}`), heavy, "plan", "Explain", true)
 	assertDist(t, dist, map[string]float64{"coding": 0.9, "reasoning": 0.1})
 
-	light := modelconfig.DefaultRouter()
+	light := testRouter()
 	*light.ClassifierWeight = 0
 	dist, source := NewClassifier().Distribution(ctx, newScripted(`{"c":"coding","p":0.9}`), light, "plan", "Explain", true)
 	assertDist(t, dist, prior)
@@ -312,14 +312,14 @@ func TestClassifierBlendsWithTheStagePrior(t *testing.T) {
 		t.Fatalf("source = %q", source)
 	}
 
-	custom := modelconfig.DefaultRouter()
+	custom := testRouter()
 	custom.Categories["ops"] = map[string]float64{"reasoning": 1}
 	dist, _ = NewClassifier().Distribution(ctx, newScripted(`{"c":"ops","p":1}`), custom, "plan", "Explain", true)
 	assertDist(t, dist, map[string]float64{"ops": 0.7, "reasoning": 0.18, "language": 0.12})
 }
 
 func TestPriorIsNormalizedPerStage(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	prior := Prior(cfg, "review")
 	assertDist(t, prior, map[string]float64{"coding": 0.6, "reasoning": 0.4})
 	prior["coding"] = 0
@@ -329,7 +329,7 @@ func TestPriorIsNormalizedPerStage(t *testing.T) {
 	assertDist(t, Prior(cfg, "compaction"), map[string]float64{"agentic": 0.2, "coding": 0.2, "data": 0.2, "language": 0.2, "reasoning": 0.2})
 	assertDist(t, Prior(cfg, ""), map[string]float64{"agentic": 0.2, "coding": 0.2, "data": 0.2, "language": 0.2, "reasoning": 0.2})
 
-	rough := modelconfig.DefaultRouter()
+	rough := testRouter()
 	rough.StagePriors["review"] = map[string]float64{"coding": 3, "reasoning": 1, "data": 0}
 	assertDist(t, Prior(rough, "review"), map[string]float64{"coding": 0.75, "reasoning": 0.25})
 	rough.StagePriors["review"] = map[string]float64{"coding": -1}
@@ -340,7 +340,7 @@ func TestPriorIsNormalizedPerStage(t *testing.T) {
 }
 
 func TestSystemPromptListsLabels(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	prompt := SystemPrompt(cfg)
 	for _, want := range []string{"agentic: multi-step tool use and repo edits\n", "coding: write or explain code in one shot\n", "reasoning: design, research synthesis, math, logic\n", "data: tables, CSV/JSON, quantitative analysis\n", "language: summaries, prose, instruction following, handoffs\n", `Reply JSON only: {"c":"<label>","p":<0.0-1.0>,"alt":"<label>"}`} {
 		if !strings.Contains(prompt, want) {
@@ -353,7 +353,7 @@ func TestSystemPromptListsLabels(t *testing.T) {
 	if strings.Index(prompt, "agentic:") > strings.Index(prompt, "coding:") || strings.Index(prompt, "coding:") > strings.Index(prompt, "reasoning:") {
 		t.Fatalf("labels must be listed in sorted order: %q", prompt)
 	}
-	custom := modelconfig.DefaultRouter()
+	custom := testRouter()
 	custom.Categories["ops"] = map[string]float64{"reasoning": 1}
 	if got := SystemPrompt(custom); !strings.Contains(got, "\nops:\n") || len(got) > 600 {
 		t.Fatalf("a label without a definition gets a bare line: %q", got)
@@ -391,7 +391,7 @@ func TestTruncatePrompt(t *testing.T) {
 }
 
 func TestClassifierCacheEvictsLeastRecentlyUsed(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	models := newScripted(`{"c":"coding","p":1}`)
 	classifier := NewClassifier()
 	ctx := context.Background()
@@ -427,7 +427,7 @@ func TestClassifierCacheEvictsLeastRecentlyUsed(t *testing.T) {
 }
 
 func TestClassifierKeyIgnoresTrailingDifferences(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	if cacheKey(cfg, "plan", "a  b") != cacheKey(cfg, "plan", " a b ") || cacheKey(cfg, "plan", "a\nb") != cacheKey(cfg, "plan", "a\tb") {
 		t.Fatal("whitespace must be normalized in the key")
 	}

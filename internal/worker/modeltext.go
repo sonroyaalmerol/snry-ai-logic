@@ -2,80 +2,87 @@ package worker
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 )
 
-func joinOr(items []string) string {
-	switch len(items) {
-	case 0:
+func preferred(keys ...string) string {
+	if len(keys) == 0 {
 		return ""
-	case 1:
-		return items[0]
-	case 2:
-		return items[0] + " or " + items[1]
 	}
-	return strings.Join(items[:len(items)-1], ", ") + ", or " + items[len(items)-1]
+	return " (preferred: " + modelconfig.JoinOr(keys) + ")"
 }
 
-func modelLabel(providerLabel, label, key string) string {
+func scoutLead(scouts []string) string {
+	if len(scouts) == 0 {
+		return "the first model Pi lists with quota"
+	}
+	return scouts[0] + " first, then the other preferred scouts"
+}
+
+func reviewLead(antigravity, reviewers []string) string {
+	if len(antigravity) == 0 && len(reviewers) == 0 {
+		return "the first model the agy CLI lists"
+	}
+	return "the first listed review preference " + reviewPrefs(antigravity, reviewers)
+}
+
+func reviewPrefs(antigravity, reviewers []string) string {
 	var parts []string
-	for _, part := range []string{providerLabel, label} {
-		if part != "" {
-			parts = append(parts, part)
-		}
+	if len(antigravity) > 0 {
+		parts = append(parts, "Antigravity "+modelconfig.JoinOr(antigravity))
 	}
-	if len(parts) == 0 {
-		return key
+	if len(reviewers) > 0 {
+		parts = append(parts, "reviewer "+modelconfig.JoinOr(reviewers))
 	}
-	return strings.Join(parts, " ")
+	return "(" + strings.Join(parts, "; ") + ")"
+}
+
+func scoutChoices(scouts []string) string {
+	if len(scouts) == 0 {
+		return "any Pi model (provider/id)"
+	}
+	return modelconfig.JoinOr(scouts)
+}
+
+func reviewChoices(antigravity, reviewers []string) string {
+	var parts []string
+	if len(antigravity) > 0 {
+		parts = append(parts, "Antigravity "+modelconfig.JoinOr(antigravity))
+	} else {
+		parts = append(parts, "an Antigravity model id (agy models)")
+	}
+	if len(reviewers) > 0 {
+		parts = append(parts, "the reviewer "+modelconfig.JoinOr(reviewers))
+	} else {
+		parts = append(parts, "any Pi model (provider/id)")
+	}
+	return strings.Join(parts, " or ")
 }
 
 func AgyWorkerDescription(cfg modelconfig.Config) string {
-	cfg = cfg.OrDefault()
-	reviewer := cfg.Reviewer
-	return fmt.Sprintf(ToolAgyWorkerDescriptionFmt,
-		modelLabel(cfg.Scouts[0].ProviderLabel, cfg.Scouts[0].Label, cfg.Scouts[0].Model),
-		strings.Join(cfg.TierAliases(), "/"),
-		modelLabel(reviewer.ProviderLabel, reviewer.Label, reviewer.Model),
-	)
+	return fmt.Sprintf(ToolAgyWorkerDescriptionFmt, scoutLead(cfg.Scouts), reviewLead(cfg.Antigravity, cfg.Reviewer))
 }
 
 func AgyModelParamDesc(cfg modelconfig.Config) string {
-	cfg = cfg.OrDefault()
-	scouts := make([]string, 0, len(cfg.Scouts))
-	for _, scout := range cfg.Scouts {
-		name := scout.Alias
-		if scout.ProviderLabel != "" {
-			name += " (" + scout.ProviderLabel + ")"
-		}
-		scouts = append(scouts, name)
-	}
-	tiers := cfg.TierAliases()
-	if len(tiers) > 0 {
-		tiers[0] += " (default)"
-	}
-	choice := "it"
-	switch {
-	case len(tiers) == 2:
-		choice = "either"
-	case len(tiers) >= 3:
-		choice = "any"
-	}
-	return fmt.Sprintf(ParamAgyModelDescFmt, joinOr(scouts), joinOr(tiers), choice)
+	return fmt.Sprintf(ParamAgyModelDescFmt, preferred(cfg.Scouts...), reviewLead(cfg.Antigravity, cfg.Reviewer))
 }
 
 func AgyModelChoiceText(cfg modelconfig.Config) string {
-	cfg = cfg.OrDefault()
-	return fmt.Sprintf(ErrAgyModelChoiceFmt, joinOr(cfg.ScoutAliases()), joinOr(cfg.TierAliases()))
+	return fmt.Sprintf(ErrAgyModelChoiceFmt, scoutChoices(cfg.Scouts), reviewChoices(cfg.Antigravity, cfg.Reviewer))
 }
 
-func ReviewerWorkerName(cfg modelconfig.Config) string {
-	cfg = cfg.OrDefault()
-	if cfg.Reviewer.Label != "" {
-		return fmt.Sprintf(ReviewerWorkerFmt, cfg.Reviewer.Label)
-	}
-	_, id, _ := strings.Cut(cfg.Reviewer.Model, "/")
+func ReviewerWorkerName(key string) string {
+	_, id, _ := strings.Cut(key, "/")
 	return fmt.Sprintf(ReviewerWorkerFmt, id)
+}
+
+func isReviewer(cfg modelconfig.Config, key string) bool {
+	return slices.Contains(cfg.Reviewer, key)
+}
+
+func researchModel(cfg modelconfig.Config, key string) bool {
+	return key != "" && !modelconfig.IsAntigravity(key) && !isReviewer(cfg, key)
 }

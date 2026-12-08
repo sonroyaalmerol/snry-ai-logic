@@ -17,7 +17,7 @@ func TestGuardrails_PrimaryReplacementAndRestore(t *testing.T) {
 	base := ports.ModelRef{Provider: "zai", ID: "glm-5.4"}
 	dedicated := ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"}
 	temporary := ports.ModelRef{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"}
-	e.fake.AvailableFn = func() []ports.ModelRef { return []ports.ModelRef{base, dedicated, temporary} }
+	e.fake.AvailableFn = listModels(base, dedicated, temporary)
 	var switches []string
 	e.fake.SetModelFn = func(model ports.ModelRef) bool {
 		switches = append(switches, model.Key())
@@ -90,9 +90,7 @@ func TestGuardrails_PrimaryReplacementAndRestore(t *testing.T) {
 func TestGuardrails_PrimaryNoModelAndFailures(t *testing.T) {
 	e := newEnv(t)
 	e.fake.SetCurrentModel(nil)
-	e.fake.AvailableFn = func() []ports.ModelRef {
-		return []ports.ModelRef{{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"}}
-	}
+	e.fake.AvailableFn = listModels(ports.ModelRef{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"})
 	var switches []string
 	e.fake.SetModelFn = func(model ports.ModelRef) bool {
 		switches = append(switches, model.Key())
@@ -228,9 +226,11 @@ func TestGuardrails_InputHandlerOrder(t *testing.T) {
 func TestGuardrails_SettledRunsBothHandlers(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)
-	e.fake.AvailableFn = func() []ports.ModelRef {
-		return []ports.ModelRef{{Provider: "zai", ID: "glm-5.4"}, {Provider: "zai", ID: "glm-5.3-flash"}, {Provider: "ollama-cloud", ID: "mimo-v2.6-flash"}}
-	}
+	e.fake.AvailableFn = listModels(
+		ports.ModelRef{Provider: "zai", ID: "glm-5.4"},
+		ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"},
+		ports.ModelRef{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"},
+	)
 	e.set(func() { e.ollamaRemaining = 40 })
 	e.engine.OnAgentEnd(e.ctx, engine.AgentEndEvent{LastAssistant: engine.AssistantMessage{StopReason: "error", ErrorMessage: "429 quota reached"}})
 	base := len(e.messages())

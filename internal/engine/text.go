@@ -2,7 +2,6 @@ package engine
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
@@ -64,6 +63,7 @@ const (
 	NotifyResumedFmt        = "MWP resumed; %s will advance automatically."
 	NotifyCannotRecordFmt   = "Cannot record override: %s"
 
+	ModelsUnavailableFmt     = "Could not list the available models; no replacement can be offered: %v"
 	NotifyRouterSwitchingFmt = "router: switching to %s for this prompt."
 	NotifyRouterStartingFmt  = "router: opening a fresh %s session for this prompt."
 	RoutedContext            = "Auto-routed by the router from the operator's prompt; no prior findings exist. The task is the brief."
@@ -85,14 +85,12 @@ const (
 const (
 	ReasonManual = "manual"
 
-	DetailPrimarySelected = "currently selected as primary"
-
 	ReasonAborted         = "aborted"
-	ReasonNoEligibleFmt   = "no eligible dedicated %s model selected"
-	ReasonAlsoPrimary     = "the dedicated model is also active as primary"
+	ReasonNoEligible      = "no eligible dedicated compaction model selected"
 	ReasonNotRegistered   = "the dedicated model is not registered"
 	ReasonEmptySummaryFmt = "%s returned an empty summary"
-	ReasonFailedFmt       = "%s failed or is unavailable"
+
+	NotifyStalePrefsFmt = "Pi no longer lists the compaction preferences %s; update mwp-models.json"
 
 	NotCompletedFmt = "%s did not complete (%s)"
 	CancelledFmt    = "Compaction cancelled: %s. No primary-model fallback."
@@ -112,35 +110,23 @@ const (
 	CompactionBlockTypeText  = "text"
 )
 
-func subject(models modelconfig.Compaction) string {
-	if models.ProviderLabel != "" {
-		return models.ProviderLabel
+func NoEligibleText(prefs []string) string {
+	if len(prefs) == 0 {
+		return ReasonNoEligible
 	}
-	provider, id, _ := strings.Cut(models.Original, "/")
-	if provider != "" {
-		return provider
-	}
-	return id
+	return ReasonNoEligible + " (preferred: " + modelconfig.JoinOr(prefs) + ")"
 }
 
-func NoEligibleText(models modelconfig.Compaction) string {
-	return fmt.Sprintf(ReasonNoEligibleFmt, subject(models))
+func StalePrefsText(stale []string) string {
+	return fmt.Sprintf(NotifyStalePrefsFmt, modelconfig.JoinOr(stale))
 }
 
-func EmptySummaryText(models modelconfig.Compaction) string {
-	return fmt.Sprintf(ReasonEmptySummaryFmt, subject(models))
+func EmptySummaryText(model string) string {
+	return fmt.Sprintf(ReasonEmptySummaryFmt, model)
 }
 
-func FailedText(models modelconfig.Compaction) string {
-	name := subject(models)
-	if models.Label != "" {
-		name += " " + models.Label
-	}
-	return fmt.Sprintf(ReasonFailedFmt, name)
-}
-
-func NotCompletedText(models modelconfig.Compaction, stopReason string) string {
-	return fmt.Sprintf(NotCompletedFmt, subject(models), stopReason)
+func NotCompletedText(model, stopReason string) string {
+	return fmt.Sprintf(NotCompletedFmt, model, stopReason)
 }
 
 func ModifiedPathsText(joined string) string {
@@ -165,4 +151,8 @@ func UserContent(customInstructions, previousSummary, transcript string) string 
 		previous = NoPreviousSummary
 	}
 	return fmt.Sprintf(UserContentFmt, focus, previous, transcript)
+}
+
+func ModelsUnavailableText(err error) string {
+	return fmt.Sprintf(ModelsUnavailableFmt, err)
 }

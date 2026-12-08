@@ -11,7 +11,6 @@ import (
 const (
 	DefaultStage              = "default"
 	priorTolerance            = 0.01
-	defaultDecider            = "zai/glm-5.3-flash"
 	DeciderModeComplete       = "complete"
 	DeciderModeClassify       = "classify"
 	thresholdFollowup         = 0.40
@@ -70,7 +69,6 @@ type Thresholds struct {
 
 func DefaultRouter() Router {
 	return Router{
-		Decider:          defaultDecider,
 		SkipThreshold:    new(0.75),
 		ClassifierWeight: new(0.7),
 		QuotaShadowPrice: new(0.02),
@@ -344,7 +342,11 @@ func stageValue[V int | float64](values map[string]V, stage string, defaults fun
 }
 
 func (r Router) Validate() error {
-	if err := checkKey(r.Decider); err != nil {
+	if r.Decider == "" {
+		if r.Enabled {
+			return errors.New("decider: must name an available decision model as provider/id")
+		}
+	} else if err := checkKey(r.Decider); err != nil {
 		return fmt.Errorf("decider: %w", err)
 	}
 	switch r.DeciderMode {

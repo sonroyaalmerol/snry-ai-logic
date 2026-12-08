@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
@@ -53,7 +55,41 @@ type env struct {
 	piConfigSnap    []string
 	goLimited       bool
 	onAgy           context.CancelFunc
+	agyListing      string
 }
+
+func testPiInventory() []string {
+	return []string{
+		"zai/glm-5.3-flash",
+		"ollama-cloud/mimo-v2.6-flash",
+		"opencode-go/mimo-v2.6-flash",
+		"zai/glm-5.4",
+		"ollama-cloud/kimi-k2.7-code",
+		"opencode-go/deepseek-v4.1-flash",
+	}
+}
+
+func listModels(keys ...string) func(context.Context) ([]ports.Model, error) {
+	models := make([]ports.Model, 0, len(keys))
+	for _, key := range keys {
+		provider, id, _ := strings.Cut(key, "/")
+		models = append(models, ports.Model{Provider: provider, ID: id})
+	}
+	return func(context.Context) ([]ports.Model, error) { return models, nil }
+}
+
+func testPrefs() modelconfig.Config {
+	return modelconfig.Config{
+		Scouts:       []string{"zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
+		Implementers: []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"},
+		Antigravity:  []string{"gemini-4-hydrogen-low", "gemini-4-carbon-medium"},
+		Reviewer:     []string{"zai/glm-5.4"},
+		Compaction:   []string{"zai/glm-5.3-flash", "zai/glm-5.4"},
+		Preferences:  []string{"zai/glm-5.3-flash", "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
+	}
+}
+
+const defaultAgyListing = "gemini-4-hydrogen-low\tGemini 4 Hydrogen Low\ngemini-4-carbon-medium\tGemini 4 Carbon Medium\n"
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
@@ -65,6 +101,7 @@ func newEnv(t *testing.T) *env {
 		repo:            repo,
 		zaiUsed:         0,
 		ollamaRemaining: 8,
+		agyListing:      defaultAgyListing,
 		agyResponse:     "No actionable findings.",
 		piResponse:      `{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"See retry.go:4 and retry.go:40."}]}}`,
 	}
@@ -76,19 +113,12 @@ func newEnv(t *testing.T) *env {
 	e.fake.APIKeyFn = func(context.Context, string) (string, error) {
 		return "mock-key", nil
 	}
+	e.fake.AvailableFn = listModels(testPiInventory()...)
 	e.runner = &workertest.Runner{}
 	e.runner.Handler = e.exec
 	e.widgets = worker.NewWidgets()
-	deps := worker.Deps{
-		Host:      e.fake,
-		Runner:    e.runner,
-		Doer:      availability.DefaultDoer(),
-		Endpoints: e.endpoints,
-		Store:     workflow.New(agentDir),
-		Widgets:   e.widgets,
-	}
-	e.agy = worker.NewAgyWorker(deps)
-	e.impl = worker.NewImplementWorker(deps)
+	e.agy = worker.NewAgyWorker(e.deps(testPrefs(), nil, nil))
+	e.impl = worker.NewImplementWorker(e.deps(testPrefs(), nil, nil))
 	e.fake.SelectFn = func(_ context.Context, _ string, options []string) (string, bool) {
 		e.mu.Lock()
 		e.prompts = append(e.prompts, options)
@@ -96,6 +126,25 @@ func newEnv(t *testing.T) *env {
 		return options[0], true
 	}
 	return e
+}
+
+func (e *env) deps(models modelconfig.Config, escalator *router.Escalator, classifier *router.Classifier) worker.Deps {
+	e.t.Helper()
+	catalog := availability.NewAgyCatalog(worker.CommandRunner(e.runner))
+	_, _ = catalog.Models(context.Background())
+	e.runner.Reset()
+	return worker.Deps{
+		Host:       e.fake,
+		Runner:     e.runner,
+		Agy:        catalog,
+		Doer:       availability.DefaultDoer(),
+		Endpoints:  e.endpoints,
+		Store:      workflow.New(e.agentDir),
+		Widgets:    e.widgets,
+		Config:     worker.Config{Models: models},
+		Escalator:  escalator,
+		Classifier: classifier,
+	}
 }
 
 func (e *env) startQuotaServer() {
@@ -140,6 +189,8 @@ func (e *env) exec(call workertest.Call) (worker.Result, error) {
 	switch {
 	case call.Name == "agy" && call.Args[0] == "usage":
 		return workertest.OK(fmt.Sprintf(`{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"remaining_fraction":%v}]}]}}}`, e.geminiRemaining)), nil
+	case call.Name == "agy" && call.Args[0] == "models":
+		return workertest.OK(e.agyListing), nil
 	case call.Name == "agy":
 		if e.onAgy != nil {
 			e.onAgy()
@@ -212,7 +263,7 @@ func reviewParams(paths ...string) worker.AgyParams {
 }
 
 func standaloneParams() worker.AgyParams {
-	return worker.AgyParams{Prompt: "Audit the retry logic", Model: "hydrogen"}
+	return worker.AgyParams{Prompt: "Audit the retry logic", Model: "gemini-4-hydrogen-low"}
 }
 
 func must(t *testing.T, err error) {

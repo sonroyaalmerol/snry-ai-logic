@@ -38,7 +38,7 @@ func (e *env) routed(primary *modelconfig.PrimaryRouter, reply func(context.Cont
 		d.requests = append(d.requests, req)
 		return reply(ctx, req)
 	}
-	cfg := modelconfig.Default()
+	cfg := modelconfig.Config{}
 	cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash", Primary: primary}
 	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
 	return d
@@ -88,7 +88,7 @@ func TestRouter_PrimaryDisabledNeverCallsTheDecider(t *testing.T) {
 		"router with primary off":         {Enabled: true, Decider: "zai/glm-5.3-flash", Primary: &modelconfig.PrimaryRouter{}},
 		"disabled router with on primary": {Decider: "zai/glm-5.3-flash", Primary: &modelconfig.PrimaryRouter{Enabled: true}},
 	} {
-		models := modelconfig.Default()
+		models := modelconfig.Config{}
 		models.Router = cfg
 		e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: models})
 		e.passthrough(engine.InputEvent{Text: "Map how the quota prober tracks utilization across the shared providers", Source: "interactive"})
@@ -413,7 +413,7 @@ func TestRouter_ClassifyDeciderJumpsWithoutSetModel(t *testing.T) {
 			"stage":    {Type: "choice", Choice: stage, Probabilities: map[string]float64{stage: 0.95}, Confidence: 0.9},
 		}}, nil
 	}
-	cfg := modelconfig.Default()
+	cfg := modelconfig.Config{}
 	cfg.Router = &modelconfig.Router{Enabled: true, Decider: "cloudflare-workers-ai/@cf/cloudflare/clef-flash", DeciderMode: "classify", Primary: &modelconfig.PrimaryRouter{Enabled: true}}
 	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
 	id := e.startResearch(startPrompt)

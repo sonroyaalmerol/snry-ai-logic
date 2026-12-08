@@ -11,78 +11,45 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 )
 
-func TestDefaultMatchesCurrentModels(t *testing.T) {
-	cfg := modelconfig.Default()
-	want := modelconfig.Config{
-		Scouts: []modelconfig.Scout{
-			{Alias: "glm", Model: "zai/glm-5.3-flash", ProviderLabel: "Z.ai", Label: "GLM Flash"},
-			{Alias: "mimo", Model: "ollama-cloud/mimo-v2.6-flash", ProviderLabel: "Ollama"},
-			{Alias: "go", Model: "opencode-go/mimo-v2.6-flash", ProviderLabel: "OpenCode Go"},
-		},
-		Implementers: []string{
-			"antigravity/gemini-4-carbon-medium",
-			"zai/glm-5.4",
-			"ollama-cloud/kimi-k2.7-code",
-			"opencode-go/deepseek-v4.1-flash",
-		},
-		Antigravity: modelconfig.Antigravity{
-			Provider: "antigravity",
-			Tiers: []modelconfig.Tier{
-				{Alias: "hydrogen", Model: "gemini-4-hydrogen-low"},
-				{Alias: "carbon", Model: "gemini-4-carbon-medium"},
-			},
-		},
-		Reviewer:   modelconfig.Reviewer{Model: "zai/glm-5.4", ProviderLabel: "Z.ai", Label: "GLM-5.4"},
-		Compaction: modelconfig.Compaction{Original: "zai/glm-5.3-flash", Alternate: "zai/glm-5.4", ProviderLabel: "Z.ai", Label: "GLM-5.3-Flash"},
-		Preferences: []string{
-			"zai/glm-5.3-flash",
-			"zai/glm-5.4",
-			"ollama-cloud/mimo-v2.6-flash",
-			"opencode-go/mimo-v2.6-flash",
-		},
-	}
-	if !reflect.DeepEqual(cfg, want) {
-		t.Fatalf("Default() = %+v\nwant %+v", cfg, want)
-	}
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("Default().Validate() = %v, want nil", err)
-	}
-	if got := cfg.ModelAliases(); !reflect.DeepEqual(got, []string{"hydrogen", "carbon", "glm", "mimo", "go"}) {
-		t.Fatalf("ModelAliases() = %q, want [hydrogen carbon glm mimo go]", got)
-	}
-	if got := cfg.ScoutKeys(); !reflect.DeepEqual(got, []string{"zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"}) {
-		t.Fatalf("ScoutKeys() = %q", got)
-	}
-
-	cfg.Scouts[0].Alias = "mutated"
-	cfg.Implementers[0] = "mutated/model"
-	cfg.Preferences[0] = "mutated/model"
-	fresh := modelconfig.Default()
-	if fresh.Scouts[0].Alias != "glm" || fresh.Implementers[0] != "antigravity/gemini-4-carbon-medium" || fresh.Preferences[0] != "zai/glm-5.3-flash" {
-		t.Fatalf("Default() must return an independent copy, got %+v", fresh)
-	}
-}
-
-func TestDefaultJSONShape(t *testing.T) {
-	raw, err := json.Marshal(modelconfig.Default())
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := `{"scouts":[{"alias":"glm","model":"zai/glm-5.3-flash","providerLabel":"Z.ai","label":"GLM Flash"},{"alias":"mimo","model":"ollama-cloud/mimo-v2.6-flash","providerLabel":"Ollama"},{"alias":"go","model":"opencode-go/mimo-v2.6-flash","providerLabel":"OpenCode Go"}],"implementers":["antigravity/gemini-4-carbon-medium","zai/glm-5.4","ollama-cloud/kimi-k2.7-code","opencode-go/deepseek-v4.1-flash"],"antigravity":{"provider":"antigravity","tiers":[{"alias":"hydrogen","model":"gemini-4-hydrogen-low"},{"alias":"carbon","model":"gemini-4-carbon-medium"}]},"reviewer":{"model":"zai/glm-5.4","providerLabel":"Z.ai","label":"GLM-5.4"},"compaction":{"original":"zai/glm-5.3-flash","alternate":"zai/glm-5.4","providerLabel":"Z.ai","label":"GLM-5.3-Flash"},"preferences":["zai/glm-5.3-flash","zai/glm-5.4","ollama-cloud/mimo-v2.6-flash","opencode-go/mimo-v2.6-flash"]}`
-	if string(raw) != want {
-		t.Fatalf("json = %s\nwant %s", raw, want)
-	}
-}
-
-func TestLoadMissingFileUsesDefaults(t *testing.T) {
+func TestLoadWithoutFileHasNoPreferences(t *testing.T) {
 	for _, dir := range []string{t.TempDir(), ""} {
 		cfg, err := modelconfig.Load(dir, nil)
 		if err != nil {
 			t.Fatalf("Load(%q) err = %v", dir, err)
 		}
-		if want := modelconfig.Default(); !reflect.DeepEqual(cfg, want) {
-			t.Fatalf("Load(%q) = %+v, want the defaults %+v", dir, cfg, want)
+		if !reflect.DeepEqual(cfg, modelconfig.Config{}) {
+			t.Fatalf("Load(%q) = %+v, want no preferences: every role then uses the harness inventory order", dir, cfg)
 		}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() = %v", err)
+		}
+	}
+}
+
+func TestConfigJSONHoldsOnlyPreferences(t *testing.T) {
+	cfg := modelconfig.Config{
+		Scouts:       []string{"zai/glm-5.3-flash"},
+		Implementers: []string{"antigravity/gemini-x", "zai/glm-5.4"},
+		Antigravity:  []string{"gemini-x"},
+		Reviewer:     []string{"zai/glm-5.4"},
+		Compaction:   []string{"zai/glm-5.3-flash", "zai/glm-5.4"},
+		Preferences:  []string{"zai/glm-5.4"},
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"scouts":["zai/glm-5.3-flash"],"implementers":["antigravity/gemini-x","zai/glm-5.4"],"antigravity":["gemini-x"],"reviewer":["zai/glm-5.4"],"compaction":["zai/glm-5.3-flash","zai/glm-5.4"],"preferences":["zai/glm-5.4"]}`
+	if string(raw) != want {
+		t.Fatalf("json = %s\nwant %s", raw, want)
+	}
+	for _, banned := range []string{"alias", "label", "providerLabel", "tiers", "provider", "original", "alternate", "model\""} {
+		if strings.Contains(string(raw), banned) {
+			t.Fatalf("the policy file must not carry catalog fields: %s", raw)
+		}
+	}
+	if raw, err := json.Marshal(modelconfig.Config{}); err != nil || string(raw) != `{"scouts":null,"implementers":null,"antigravity":null,"reviewer":null,"compaction":null,"preferences":null}` {
+		t.Fatalf("empty json = %s (%v)", raw, err)
 	}
 }
 
@@ -90,56 +57,16 @@ func TestLoadFileReplacesOnlyItsKey(t *testing.T) {
 	cases := []struct {
 		name string
 		file string
-		want func(modelconfig.Config) modelconfig.Config
+		want modelconfig.Config
 	}{
-		{
-			name: "scouts",
-			file: `{"scouts":[{"alias":"zz","model":"zai/custom-flash","providerLabel":"Z.ai","label":"Custom"}]}`,
-			want: func(c modelconfig.Config) modelconfig.Config {
-				c.Scouts = []modelconfig.Scout{{Alias: "zz", Model: "zai/custom-flash", ProviderLabel: "Z.ai", Label: "Custom"}}
-				return c
-			},
-		},
-		{
-			name: "implementers",
-			file: `{"implementers":["zai/glm-5.4","antigravity/gemini-4-carbon-medium"]}`,
-			want: func(c modelconfig.Config) modelconfig.Config {
-				c.Implementers = []string{"zai/glm-5.4", "antigravity/gemini-4-carbon-medium"}
-				return c
-			},
-		},
-		{
-			name: "antigravity",
-			file: `{"antigravity":{"provider":"agy","tiers":[{"alias":"neon","model":"gemini-x"}]}}`,
-			want: func(c modelconfig.Config) modelconfig.Config {
-				c.Antigravity = modelconfig.Antigravity{Provider: "agy", Tiers: []modelconfig.Tier{{Alias: "neon", Model: "gemini-x"}}}
-				return c
-			},
-		},
-		{
-			name: "reviewer",
-			file: `{"reviewer":{"model":"zai/glm-5.4","label":"GLM-5.4"}}`,
-			want: func(c modelconfig.Config) modelconfig.Config {
-				c.Reviewer = modelconfig.Reviewer{Model: "zai/glm-5.4", Label: "GLM-5.4"}
-				return c
-			},
-		},
-		{
-			name: "compaction",
-			file: `{"compaction":{"original":"p1/a","alternate":"p2/b"}}`,
-			want: func(c modelconfig.Config) modelconfig.Config {
-				c.Compaction = modelconfig.Compaction{Original: "p1/a", Alternate: "p2/b"}
-				return c
-			},
-		},
-		{
-			name: "preferences",
-			file: `{"preferences":[]}`,
-			want: func(c modelconfig.Config) modelconfig.Config {
-				c.Preferences = []string{}
-				return c
-			},
-		},
+		{"scouts", `{"scouts":["zai/custom-flash"]}`, modelconfig.Config{Scouts: []string{"zai/custom-flash"}}},
+		{"implementers", `{"implementers":["zai/glm-5.4","antigravity/gemini-x"]}`, modelconfig.Config{Implementers: []string{"zai/glm-5.4", "antigravity/gemini-x"}}},
+		{"antigravity", `{"antigravity":["gemini-x"]}`, modelconfig.Config{Antigravity: []string{"gemini-x"}}},
+		{"reviewer", `{"reviewer":["zai/glm-5.4"]}`, modelconfig.Config{Reviewer: []string{"zai/glm-5.4"}}},
+		{"compaction", `{"compaction":["p1/a","p2/b"]}`, modelconfig.Config{Compaction: []string{"p1/a", "p2/b"}}},
+		{"preferences", `{"preferences":[]}`, modelconfig.Config{Preferences: []string{}}},
+		{"empty lists mean inventory order", `{"scouts":[],"implementers":[],"antigravity":[],"reviewer":[],"compaction":[]}`, modelconfig.Config{Scouts: []string{}, Implementers: []string{}, Antigravity: []string{}, Reviewer: []string{}, Compaction: []string{}}},
+		{"a second file key leaves the others alone", `{"scouts":["zai/custom-flash"],"reviewer":["zai/glm-5.4"]}`, modelconfig.Config{Scouts: []string{"zai/custom-flash"}, Reviewer: []string{"zai/glm-5.4"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,37 +76,41 @@ func TestLoadFileReplacesOnlyItsKey(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load err = %v", err)
 			}
-			want := tc.want(modelconfig.Default())
-			if !reflect.DeepEqual(cfg, want) {
-				t.Fatalf("Load = %+v\nwant %+v", cfg, want)
+			if !reflect.DeepEqual(cfg, tc.want) {
+				t.Fatalf("Load = %+v\nwant %+v", cfg, tc.want)
 			}
 		})
 	}
 }
 
-func TestLoadEmptyObjectKeepsDefaults(t *testing.T) {
+func TestLoadEmptyObjectAndNullsKeepEveryRoleUnset(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, dir, "{}")
+	writeFile(t, dir, `{"scouts":["zai/custom-flash"]}`)
 	cfg, err := modelconfig.Load(dir, json.RawMessage(`{"scouts":null}`))
 	if err != nil {
 		t.Fatalf("Load err = %v", err)
 	}
-	if want := modelconfig.Default(); !reflect.DeepEqual(cfg, want) {
-		t.Fatalf("Load = %+v, want the defaults %+v", cfg, want)
+	if want := (modelconfig.Config{Scouts: []string{"zai/custom-flash"}}); !reflect.DeepEqual(cfg, want) {
+		t.Fatalf("a null override must keep the file value: %+v, want %+v", cfg, want)
+	}
+	cfg, err = modelconfig.Load(dir, nil)
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	if !reflect.DeepEqual(cfg, modelconfig.Config{Scouts: []string{"zai/custom-flash"}}) {
+		t.Fatalf("an absent key must stay unset: %+v", cfg)
 	}
 }
 
 func TestLoadOverrideBeatsFile(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, dir, `{"scouts":[{"alias":"zz","model":"zai/custom-flash"}],"reviewer":{"model":"zai/glm-5.4","label":"GLM-5.4"}}`)
-	override := json.RawMessage(`{"scouts":[{"alias":"yy","model":"opencode-go/custom-go","providerLabel":"OpenCode Go"}]}`)
+	writeFile(t, dir, `{"scouts":["zai/file-flash"],"reviewer":["zai/glm-5.4"]}`)
+	override := json.RawMessage(`{"scouts":["opencode-go/custom-go"]}`)
 	cfg, err := modelconfig.Load(dir, override)
 	if err != nil {
 		t.Fatalf("Load err = %v", err)
 	}
-	want := modelconfig.Default()
-	want.Scouts = []modelconfig.Scout{{Alias: "yy", Model: "opencode-go/custom-go", ProviderLabel: "OpenCode Go"}}
-	want.Reviewer = modelconfig.Reviewer{Model: "zai/glm-5.4", Label: "GLM-5.4"}
+	want := modelconfig.Config{Scouts: []string{"opencode-go/custom-go"}, Reviewer: []string{"zai/glm-5.4"}}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("Load = %+v\nwant %+v", cfg, want)
 	}
@@ -188,9 +119,7 @@ func TestLoadOverrideBeatsFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load without agentDir err = %v", err)
 	}
-	want = modelconfig.Default()
-	want.Scouts = []modelconfig.Scout{{Alias: "yy", Model: "opencode-go/custom-go", ProviderLabel: "OpenCode Go"}}
-	if !reflect.DeepEqual(withoutDir, want) {
+	if want := (modelconfig.Config{Scouts: []string{"opencode-go/custom-go"}}); !reflect.DeepEqual(withoutDir, want) {
 		t.Fatalf("Load without agentDir = %+v\nwant %+v", withoutDir, want)
 	}
 }
@@ -201,8 +130,8 @@ func TestLoadSkipsBlankOverride(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Load(override %q) err = %v", raw, err)
 		}
-		if want := modelconfig.Default(); !reflect.DeepEqual(cfg, want) {
-			t.Fatalf("Load(override %q) = %+v, want the defaults", raw, cfg)
+		if !reflect.DeepEqual(cfg, modelconfig.Config{}) {
+			t.Fatalf("Load(override %q) = %+v, want no preferences", raw, cfg)
 		}
 	}
 }
@@ -215,44 +144,35 @@ func TestLoadErrors(t *testing.T) {
 		wantErr  string
 	}{
 		{"unknown top-level field in the file", `{"bogus":1}`, "", `mwp-models.json: json: unknown field "bogus"`},
-		{"unknown field in a scout", `{"scouts":[{"alias":"x","model":"a/b","tier":1}]}`, "", `mwp-models.json: json: unknown field "tier"`},
-		{"unknown field in a tier", `{"antigravity":{"provider":"p","tiers":[{"alias":"x","model":"m","id":"m"}]}}`, "", `mwp-models.json: json: unknown field "id"`},
-		{"unknown field under antigravity", `{"antigravity":{"provider":"p","extra":true}}`, "", `mwp-models.json: json: unknown field "extra"`},
-		{"unknown field in the reviewer", `{"reviewer":{"model":"zai/a","name":"x"}}`, "", `mwp-models.json: json: unknown field "name"`},
-		{"unknown field in compaction", `{"compaction":{"original":"zai/a","alternate":"zai/b","id":"x"}}`, "", `mwp-models.json: json: unknown field "id"`},
+		{"unknown field in the override", "", `{"bogus":1}`, `models: json: unknown field "bogus"`},
+		{"a scout entry is a key, not an object", `{"scouts":[{"alias":"x","model":"zai/a"}]}`, "", `mwp-models.json: json: cannot unmarshal object into layer.scouts.0 of type string`},
+		{"catalog-shaped antigravity block", `{"antigravity":{"provider":"antigravity","tiers":[{"alias":"neon","model":"gemini-x"}]}}`, "", `mwp-models.json: json: cannot unmarshal object into Go struct field layer.antigravity of type []string`},
+		{"catalog-shaped reviewer", `{"reviewer":{"model":"zai/glm-5.4"}}`, "", `mwp-models.json: json: cannot unmarshal object into Go struct field layer.reviewer of type []string`},
+		{"catalog-shaped compaction", `{"compaction":{"original":"zai/a","alternate":"zai/b"}}`, "", `mwp-models.json: json: cannot unmarshal object into Go struct field layer.compaction of type []string`},
 		{"wrong type", `{"scouts":"glm"}`, "", `mwp-models.json: json: cannot unmarshal string`},
-		{"scout key without a provider", `{"scouts":[{"alias":"x","model":"glm-5.3-flash"}]}`, "", `mwp-models.json: scouts.x: "glm-5.3-flash" must be provider/id with both parts non-empty`},
-		{"scout key without an id", `{"scouts":[{"alias":"x","model":"zai/"}]}`, "", `mwp-models.json: scouts.x: "zai/" must be provider/id`},
-		{"implementer key without a provider", `{"implementers":["glm-5.4"]}`, "", `mwp-models.json: implementers: "glm-5.4" must be provider/id`},
-		{"implementer key without an id", `{"implementers":["zai/"]}`, "", `mwp-models.json: implementers: "zai/" must be provider/id`},
-		{"reviewer key without a provider", `{"reviewer":{"model":"glm-5.4"}}`, "", `mwp-models.json: reviewer: "glm-5.4" must be provider/id`},
-		{"compaction original without a provider", `{"compaction":{"original":"glm","alternate":"zai/b"}}`, "", `mwp-models.json: compaction.original: "glm" must be provider/id`},
-		{"compaction alternate missing", `{"compaction":{"original":"zai/a"}}`, "", `mwp-models.json: compaction.alternate: "" must be provider/id`},
-		{"preference key without a provider", `{"preferences":["glm-5.3-flash"]}`, "", `mwp-models.json: preferences: "glm-5.3-flash" must be provider/id`},
-		{"tier model with a provider", `{"antigravity":{"provider":"p","tiers":[{"alias":"x","model":"p/m"}]}}`, "", `mwp-models.json: antigravity.tiers.x: model "p/m" must be a bare model id`},
-		{"tier model empty", `{"antigravity":{"provider":"p","tiers":[{"alias":"x","model":""}]}}`, "", `mwp-models.json: antigravity.tiers.x: model "" must be a bare model id`},
-		{"duplicate scout alias", `{"scouts":[{"alias":"x","model":"a/b"},{"alias":"x","model":"c/d"}]}`, "", `mwp-models.json: scouts: duplicate alias "x"`},
-		{"duplicate tier alias", `{"antigravity":{"provider":"p","tiers":[{"alias":"x","model":"m"},{"alias":"x","model":"n"}]}}`, "", `mwp-models.json: antigravity.tiers: duplicate alias "x"`},
-		{"alias shared by a tier and a scout", `{"antigravity":{"provider":"p","tiers":[{"alias":"glm","model":"m"}]}}`, "", `mwp-models.json: scouts: duplicate alias "glm"`},
-		{"uppercase alias", `{"scouts":[{"alias":"GLM","model":"a/b"}]}`, "", `mwp-models.json: scouts: alias "GLM" must match ^[a-z0-9][a-z0-9-]*$`},
-		{"alias starting with a dash", `{"scouts":[{"alias":"-x","model":"a/b"}]}`, "", `mwp-models.json: scouts: alias "-x" must match`},
-		{"empty alias", `{"scouts":[{"alias":"","model":"a/b"}]}`, "", `mwp-models.json: scouts: alias "" must match`},
-		{"empty scouts", `{"scouts":[]}`, "", `mwp-models.json: scouts must not be empty`},
-		{"empty implementers", `{"implementers":[]}`, "", `mwp-models.json: implementers must not be empty`},
-		{"empty tiers", `{"antigravity":{"provider":"antigravity","tiers":[]}}`, "", `mwp-models.json: antigravity.tiers must not be empty`},
-		{"empty antigravity provider", `{"antigravity":{"provider":"","tiers":[{"alias":"x","model":"m"}]}}`, "", `mwp-models.json: antigravity.provider must not be empty`},
+		{"scout key without a provider", `{"scouts":["glm-5.3-flash"]}`, "", `mwp-models.json: scouts: "glm-5.3-flash": must be provider/id with both parts non-empty`},
+		{"scout key without an id", `{"scouts":["zai/"]}`, "", `mwp-models.json: scouts: "zai/": must be provider/id`},
+		{"implementer key without a provider", `{"implementers":["glm-5.4"]}`, "", `mwp-models.json: implementers: "glm-5.4": must be provider/id`},
+		{"reviewer key without a provider", `{"reviewer":["glm-5.4"]}`, "", `mwp-models.json: reviewer: "glm-5.4": must be provider/id`},
+		{"compaction key without a provider", `{"compaction":["glm"]}`, "", `mwp-models.json: compaction: "glm": must be provider/id`},
+		{"preference key without a provider", `{"preferences":["glm-5.3-flash"]}`, "", `mwp-models.json: preferences: "glm-5.3-flash": must be provider/id`},
+		{"antigravity entry with a provider", `{"antigravity":["antigravity/gemini-x"]}`, "", `mwp-models.json: antigravity: "antigravity/gemini-x": must be a bare agy model id without a provider`},
+		{"antigravity entry with a space", `{"antigravity":["gemini x"]}`, "", `mwp-models.json: antigravity: "gemini x": must be a bare agy model id`},
+		{"antigravity entry empty", `{"antigravity":[""]}`, "", `mwp-models.json: antigravity: "": must be a bare agy model id`},
+		{"duplicate scout", `{"scouts":["zai/a","zai/a"]}`, "", `mwp-models.json: scouts: "zai/a": duplicate entry`},
+		{"duplicate antigravity entry", `{"antigravity":["gemini-x","gemini-x"]}`, "", `mwp-models.json: antigravity: "gemini-x": duplicate entry`},
+		{"duplicate preference", `{"preferences":["zai/a","zai/b","zai/a"]}`, "", `mwp-models.json: preferences: "zai/a": duplicate entry`},
 		{"malformed file", `{"scouts":[}`, "", `mwp-models.json: invalid character '}' looking for beginning of value`},
 		{"truncated file", `{"scouts":[`, "", `mwp-models.json: empty or incomplete JSON`},
 		{"array file", `[]`, "", `mwp-models.json: json: cannot unmarshal array`},
 		{"string file", `"glm"`, "", `mwp-models.json: json: cannot unmarshal string`},
 		{"trailing data in the file", `{} {}`, "", `mwp-models.json: unexpected data after the JSON object`},
-		{"unknown top-level field in the override", "", `{"bogus":1}`, `models: json: unknown field "bogus"`},
-		{"validation error in the override", "", `{"reviewer":{"model":"glm-5.4"}}`, `models: reviewer: "glm-5.4" must be provider/id`},
+		{"validation error in the override", "", `{"reviewer":["glm-5.4"]}`, `models: reviewer: "glm-5.4": must be provider/id`},
 		{"malformed override", "", `{"scouts":`, `models: empty or incomplete JSON`},
 		{"syntax error in the override", "", `{"scouts": [}`, `models: invalid character '}'`},
-		{"empty chains in the override", "", `{"scouts":[]}`, `models: scouts must not be empty`},
-		{"the override layer names validation errors", `{"reviewer":{"model":"glm-5.4"}}`, `{"implementers":[]}`, `models: implementers must not be empty`},
-		{"a null override leaves the file as the subject", `{"reviewer":{"model":"glm-5.4"}}`, `null`, `mwp-models.json: reviewer: "glm-5.4" must be provider/id`},
+		{"the override layer names validation errors", `{"reviewer":["glm-5.4"]}`, `{"implementers":["glm"]}`, `models: implementers: "glm": must be provider/id`},
+		{"a null override leaves the file as the subject", `{"reviewer":["glm-5.4"]}`, `null`, `mwp-models.json: reviewer: "glm-5.4": must be provider/id`},
+		{"router enabled without a decider", `{"router":{"enabled":true}}`, "", `mwp-models.json: router: decider: must name an available decision model as provider/id`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -268,6 +188,18 @@ func TestLoadErrors(t *testing.T) {
 				t.Fatalf("Load(file %q, override %q) err = %q, want it to contain %q", tc.file, tc.override, err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestLoadAcceptsARouterWithoutADeciderWhenDisabled(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"router":{"deciderMode":"classify","primary":{"enabled":true}}}`)
+	cfg, err := modelconfig.Load(dir, nil)
+	if err != nil {
+		t.Fatalf("a disabled router needs no decider: %v", err)
+	}
+	if cfg.Router == nil || cfg.Router.Decider != "" || cfg.RouterConfig().Decider != "" {
+		t.Fatalf("router = %+v", cfg.Router)
 	}
 }
 
@@ -300,85 +232,55 @@ func TestPath(t *testing.T) {
 	}
 }
 
-func TestHelpers(t *testing.T) {
-	cfg := modelconfig.Default()
-
-	if scout, ok := cfg.ScoutByAlias("mimo"); !ok || scout.Model != "ollama-cloud/mimo-v2.6-flash" || scout.ProviderLabel != "Ollama" || scout.Label != "" {
-		t.Fatalf("ScoutByAlias(mimo) = (%+v, %v)", scout, ok)
-	}
-	if _, ok := cfg.ScoutByAlias("hydrogen"); ok {
-		t.Fatal("ScoutByAlias(hydrogen) must be false: a tier is not a scout")
-	}
-	if _, ok := cfg.ScoutByAlias(""); ok {
-		t.Fatal("ScoutByAlias(empty) must be false")
-	}
-
-	if tier, ok := cfg.TierByAlias("carbon"); !ok || tier.Model != "gemini-4-carbon-medium" {
-		t.Fatalf("TierByAlias(carbon) = (%+v, %v)", tier, ok)
-	}
-	if _, ok := cfg.TierByAlias("glm"); ok {
-		t.Fatal("TierByAlias(glm) must be false: a scout is not a tier")
-	}
-
-	if got := cfg.ScoutAliases(); !reflect.DeepEqual(got, []string{"glm", "mimo", "go"}) {
-		t.Fatalf("ScoutAliases = %q", got)
-	}
-	if got := cfg.TierAliases(); !reflect.DeepEqual(got, []string{"hydrogen", "carbon"}) {
-		t.Fatalf("TierAliases = %q", got)
-	}
-	if got := cfg.DefaultTier(); got != (modelconfig.Tier{Alias: "hydrogen", Model: "gemini-4-hydrogen-low"}) {
-		t.Fatalf("DefaultTier = %+v", got)
-	}
-	if !cfg.IsReviewTier("hydrogen") || !cfg.IsReviewTier("carbon") || cfg.IsReviewTier("glm") || cfg.IsReviewTier("") {
-		t.Fatalf("IsReviewTier mismatch")
-	}
-	if got := cfg.AntigravityKey(modelconfig.Tier{Alias: "carbon", Model: "gemini-4-carbon-medium"}); got != "antigravity/gemini-4-carbon-medium" {
+func TestAntigravityKeys(t *testing.T) {
+	if got := modelconfig.AntigravityKey("gemini-x"); got != "antigravity/gemini-x" {
 		t.Fatalf("AntigravityKey = %q", got)
 	}
-	if got := cfg.AntigravityKey(cfg.DefaultTier()); got != "antigravity/gemini-4-hydrogen-low" {
-		t.Fatalf("AntigravityKey(default) = %q", got)
+	if got := modelconfig.AntigravityID("antigravity/gemini-x"); got != "gemini-x" {
+		t.Fatalf("AntigravityID = %q", got)
 	}
-	for _, key := range []string{"antigravity/gemini-4-carbon-medium", "antigravity/anything"} {
-		if !cfg.IsAntigravity(key) {
+	if got := modelconfig.AntigravityID("zai/glm-5.4"); got != "zai/glm-5.4" {
+		t.Fatalf("AntigravityID of a Pi key must leave it alone: %q", got)
+	}
+	for _, key := range []string{"antigravity/gemini-x", "antigravity/anything"} {
+		if !modelconfig.IsAntigravity(key) {
 			t.Fatalf("IsAntigravity(%q) = false, want true", key)
 		}
 	}
 	for _, key := range []string{"zai/glm-5.4", "antigravity-fork/x", "antigravity", "", "/x"} {
-		if cfg.IsAntigravity(key) {
+		if modelconfig.IsAntigravity(key) {
 			t.Fatalf("IsAntigravity(%q) = true, want false", key)
 		}
 	}
+}
 
-	custom := cfg
-	custom.Antigravity.Provider = "agy"
-	if !custom.IsAntigravity("agy/gemini-x") || custom.IsAntigravity("antigravity/gemini-4-carbon-medium") {
-		t.Fatal("IsAntigravity must follow antigravity.provider")
+func TestJoinOr(t *testing.T) {
+	cases := map[string][]string{
+		"":           {},
+		"a":          {"a"},
+		"a or b":     {"a", "b"},
+		"a, b, or c": {"a", "b", "c"},
 	}
-	custom.Antigravity.Tiers = []modelconfig.Tier{{Alias: "neon", Model: "gemini-x"}, {Alias: "argon", Model: "gemini-y"}}
-	if got := custom.DefaultTier(); got.Alias != "neon" {
-		t.Fatalf("DefaultTier = %+v, want the first configured tier", got)
+	for want, items := range cases {
+		if got := modelconfig.JoinOr(items); got != want {
+			t.Errorf("JoinOr(%q) = %q, want %q", items, got, want)
+		}
 	}
-	if got := custom.ModelAliases(); !reflect.DeepEqual(got, []string{"neon", "argon", "glm", "mimo", "go"}) {
-		t.Fatalf("ModelAliases = %q", got)
-	}
+}
 
-	zero := modelconfig.Config{}
-	if !zero.IsZero() || cfg.IsZero() {
-		t.Fatal("IsZero mismatch")
+func TestApplyNarrowsWithoutSubstituting(t *testing.T) {
+	equal := reflect.DeepEqual
+	keys, stale := modelconfig.Apply([]string{"zai/gone", "zai/a", "opencode-go/gone"}, []string{"opencode-go/x", "zai/a", "zai/b"})
+	if !equal(keys, []string{"zai/a"}) || !equal(stale, []string{"zai/gone", "opencode-go/gone"}) {
+		t.Fatalf("Apply = (%q, %q), want only the listed preference and both stale ones reported", keys, stale)
 	}
-	if got := zero.DefaultTier(); got != (modelconfig.Tier{}) {
-		t.Fatalf("DefaultTier on a zero config = %+v, want an empty tier", got)
+	keys, stale = modelconfig.Apply(nil, []string{"a", "b"})
+	if !equal(keys, []string{"a", "b"}) || stale != nil {
+		t.Fatalf("Apply without preferences = (%q, %q), want the inventory order", keys, stale)
 	}
-	if got := zero.OrDefault(); !reflect.DeepEqual(got, cfg) {
-		t.Fatalf("OrDefault on a zero config = %+v, want the defaults", got)
-	}
-	if got := cfg.OrDefault(); !reflect.DeepEqual(got, cfg) {
-		t.Fatalf("OrDefault on a full config = %+v, want it unchanged", got)
-	}
-	partial := cfg
-	partial.Scouts = nil
-	if !partial.IsZero() || !reflect.DeepEqual(partial.OrDefault(), cfg) {
-		t.Fatal("OrDefault must treat a config without scouts as zero")
+	keys, stale = modelconfig.Apply([]string{"zai/gone"}, nil)
+	if keys != nil || !equal(stale, []string{"zai/gone"}) {
+		t.Fatalf("Apply against an empty inventory = (%q, %q), want nothing substituted", keys, stale)
 	}
 }
 

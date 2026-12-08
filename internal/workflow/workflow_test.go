@@ -6,11 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 )
-
-var isReviewTier = modelconfig.Default().IsReviewTier
 
 func strPtr(s string) *string {
 	return &s
@@ -101,34 +98,39 @@ func TestGuardrails_HandoffProblem(t *testing.T) {
 func TestGuardrails_BindStageWorker(t *testing.T) {
 	execMarker := ports.Marker{ID: "run-abc123", Stage: 3}
 	explore := WorkerParams{Prompt: "Where is BindTask defined?", RunID: strPtr("run-abc123")}
-	if blk := BindStageWorker(execMarker, &explore, isReviewTier); blk != nil {
+	if blk := BindStageWorker(execMarker, &explore); blk != nil {
 		t.Fatalf("expected nil block for Execute exploration, got %+v", blk)
 	}
 	if explore.Stage != nil || explore.RunID != nil {
 		t.Fatalf("expected Stage and RunID to be nil in Execute exploration, got Stage=%v RunID=%v", explore.Stage, explore.RunID)
 	}
 
-	if blk := BindStageWorker(execMarker, &WorkerParams{Prompt: "Review", ReviewPaths: []string{"retry.go"}}, isReviewTier); blk == nil || !blk.Block || blk.Reason != ErrExecuteWorkerReview {
+	if blk := BindStageWorker(execMarker, &WorkerParams{Prompt: "Review", ReviewPaths: []string{"retry.go"}}); blk == nil || !blk.Block || blk.Reason != ErrExecuteWorkerReview {
 		t.Fatalf("expected Execute reviewPaths block, got %+v", blk)
 	}
-	if blk := BindStageWorker(execMarker, &WorkerParams{Prompt: "Audit", Model: strPtr("carbon")}, isReviewTier); blk == nil || !blk.Block || blk.Reason != ErrExecuteWorkerReview {
-		t.Fatalf("expected Execute carbon block, got %+v", blk)
+	for _, model := range []string{"antigravity/gemini-4-hydrogen-low", "antigravity/"} {
+		if blk := BindStageWorker(execMarker, &WorkerParams{Prompt: "Audit", Model: strPtr(model)}); blk == nil || !blk.Block || blk.Reason != ErrExecuteWorkerReview {
+			t.Fatalf("Execute with the Antigravity key %q = %+v, want a review block", model, blk)
+		}
 	}
-	if blk := BindStageWorker(execMarker, &WorkerParams{Prompt: "Audit", Model: strPtr("hydrogen")}, isReviewTier); blk == nil || !blk.Block || blk.Reason != ErrExecuteWorkerReview {
-		t.Fatalf("expected Execute hydrogen block, got %+v", blk)
+	for _, model := range []string{"zai/glm-5.3-flash", "gemini-4-hydrogen-low", "unknown-model"} {
+		audit := WorkerParams{Prompt: "Audit", Model: strPtr(model)}
+		if blk := BindStageWorker(execMarker, &audit); blk != nil || audit.RunID != nil || audit.Model == nil || *audit.Model != model {
+			t.Fatalf("Execute exploration with model %q = %+v, params %+v; want it to pass and keep the model", model, blk, audit)
+		}
 	}
 
 	var emptyPaths WorkerParams
 	if err := json.Unmarshal([]byte(`{"prompt":"Review","reviewPaths":[]}`), &emptyPaths); err != nil {
 		t.Fatal(err)
 	}
-	if blk := BindStageWorker(execMarker, &emptyPaths, isReviewTier); blk == nil || !blk.Block {
+	if blk := BindStageWorker(execMarker, &emptyPaths); blk == nil || !blk.Block {
 		t.Fatalf("expected empty reviewPaths array to block in Execute, got %+v", blk)
 	}
 
 	resMarker := ports.Marker{ID: "run-abc123", Stage: 0}
 	bound := WorkerParams{Prompt: "Check PrepareQueue cleanup"}
-	if blk := BindStageWorker(resMarker, &bound, isReviewTier); blk != nil {
+	if blk := BindStageWorker(resMarker, &bound); blk != nil {
 		t.Fatalf("expected Research discovery bind to succeed, got %+v", blk)
 	}
 	if bound.Stage == nil || *bound.Stage != "discover" || bound.RunID == nil || *bound.RunID != "run-abc123" {
@@ -145,17 +147,17 @@ func TestGuardrails_BindStageWorker(t *testing.T) {
 
 	wrongRun := bound
 	wrongRun.RunID = strPtr("run-def456")
-	if blk := BindStageWorker(resMarker, &wrongRun, isReviewTier); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
+	if blk := BindStageWorker(resMarker, &wrongRun); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
 		t.Fatalf("expected mismatched runId block, got %+v", blk)
 	}
 
 	wrongStage := bound
 	wrongStage.Stage = strPtr("review")
-	if blk := BindStageWorker(resMarker, &wrongStage, isReviewTier); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
+	if blk := BindStageWorker(resMarker, &wrongStage); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
 		t.Fatalf("expected review stage block in Research, got %+v", blk)
 	}
 
-	if blk := BindStageWorker(ports.Marker{ID: "run-abc123", Stage: 1}, &WorkerParams{Prompt: "Check source"}, isReviewTier); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
+	if blk := BindStageWorker(ports.Marker{ID: "run-abc123", Stage: 1}, &WorkerParams{Prompt: "Check source"}); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
 		t.Fatalf("expected Design stage block, got %+v", blk)
 	}
 }
@@ -218,39 +220,23 @@ func TestStatusAndNudgeTexts(t *testing.T) {
 	}
 }
 
-func TestBindStageWorkerFollowsConfiguredTiers(t *testing.T) {
-	cfg := modelconfig.Default()
-	cfg.Antigravity.Tiers = []modelconfig.Tier{{Alias: "neon", Model: "gemini-x"}, {Alias: "argon", Model: "gemini-y"}}
-	execMarker := ports.Marker{ID: "run-abc123", Stage: 3}
-
-	for _, alias := range []string{"neon", "argon"} {
-		if blk := BindStageWorker(execMarker, &WorkerParams{Prompt: "Audit", Model: strPtr(alias)}, cfg.IsReviewTier); blk == nil || !blk.Block || blk.Reason != ErrExecuteWorkerReview {
-			t.Fatalf("expected Execute %s block, got %+v", alias, blk)
+func TestBindStageWorkerKeepsAnExplicitModelThroughResearch(t *testing.T) {
+	resMarker := ports.Marker{ID: "run-abc123", Stage: 0}
+	for _, model := range []string{"zai/glm-5.3-flash", "gemini-4-hydrogen-low"} {
+		bound := WorkerParams{Prompt: "Check source", Model: strPtr(model)}
+		if blk := BindStageWorker(resMarker, &bound); blk != nil {
+			t.Fatalf("expected Research discovery bind to succeed for %q, got %+v", model, blk)
+		}
+		raw, err := json.Marshal(bound)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := `{"prompt":"Check source","model":"` + model + `","stage":"discover","runId":"run-abc123"}`; string(raw) != want {
+			t.Fatalf("marshaled bound = %s, want %s", raw, want)
 		}
 	}
-	unknown := WorkerParams{Prompt: "Audit", Model: strPtr("hydrogen")}
-	if blk := BindStageWorker(execMarker, &unknown, cfg.IsReviewTier); blk != nil {
-		t.Fatalf("hydrogen is no longer a configured tier, got %+v", blk)
-	}
-	if unknown.Stage != nil || unknown.RunID != nil || unknown.Model == nil || *unknown.Model != "hydrogen" {
-		t.Fatalf("Execute exploration must keep the model and drop stage and runId, got %+v", unknown)
-	}
-
-	resMarker := ports.Marker{ID: "run-abc123", Stage: 0}
-	bound := WorkerParams{Prompt: "Check source", Model: strPtr("argon")}
-	if blk := BindStageWorker(resMarker, &bound, cfg.IsReviewTier); blk != nil {
-		t.Fatalf("expected Research discovery bind to succeed, got %+v", blk)
-	}
-	raw, err := json.Marshal(bound)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := `{"prompt":"Check source","model":"argon","stage":"discover","runId":"run-abc123"}`; string(raw) != want {
-		t.Fatalf("marshaled bound = %s, want %s", raw, want)
-	}
-
-	if blk := BindStageWorker(execMarker, &WorkerParams{Prompt: "Audit", Model: strPtr("neon")}, func(string) bool { return false }); blk != nil {
-		t.Fatalf("a predicate without tiers blocks no model, got %+v", blk)
+	if blk := BindStageWorker(resMarker, &WorkerParams{Prompt: "Check source", Stage: strPtr("review"), Model: strPtr("gemini-4-hydrogen-low")}); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
+		t.Fatalf("a review stage stays blocked in Research whatever the model: %+v", blk)
 	}
 }
 

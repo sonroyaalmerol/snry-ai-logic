@@ -18,7 +18,7 @@ import (
 
 const (
 	fakeExe      = "#!/bin/sh\necho snry-mwp\n"
-	customModels = `{"scouts":[{"alias":"zz","model":"zai/custom-flash"}]}`
+	customModels = `{"scouts":["zai/custom-flash"],"reviewer":["prov/custom-reviewer"]}`
 )
 
 var assetBodies = map[string]string{
@@ -324,7 +324,7 @@ func TestInstallAndUninstallLeaveRunsAndTheModelsFileAlone(t *testing.T) {
 	models := filepath.Join(f.agent, modelconfig.FileName)
 	writeFile(t, run, "run\n")
 	writeFile(t, models, customModels)
-	_, err := Install(Pi{}, f.env, Options{WriteModels: true})
+	_, err := Install(Pi{}, f.env, Options{})
 	must(t, err)
 	res, err := Uninstall(Pi{}, f.env, Options{})
 	must(t, err)
@@ -340,42 +340,23 @@ func TestInstallAndUninstallLeaveRunsAndTheModelsFileAlone(t *testing.T) {
 	}
 }
 
-func TestInstallWriteModels(t *testing.T) {
+func TestInstallWritesNoModelsFile(t *testing.T) {
 	skipWithoutSymlinks(t)
 	f := newFixture(t)
 	path := filepath.Join(f.agent, modelconfig.FileName)
 	_, err := Install(Pi{}, f.env, Options{})
 	must(t, err)
 	assertMissing(t, path)
-	res, err := Install(Pi{}, f.env, Options{WriteModels: true})
-	must(t, err)
-	if got := actions(res)[path]; got != ActionInstall {
-		t.Fatalf("the absent models file = %s, want %s", got, ActionInstall)
-	}
-	cfg, err := modelconfig.Load(f.agent, nil)
-	must(t, err)
-	if !reflect.DeepEqual(cfg, modelconfig.Default()) {
-		t.Fatalf("loaded config = %+v, want the defaults", cfg)
-	}
-	if data, err := os.ReadFile(path); err != nil || !strings.HasSuffix(string(data), "}\n") || !strings.Contains(string(data), "\t") {
-		t.Errorf("models file = %q, %v, want indented JSON with one trailing newline", data, err)
-	}
 	m, err := LoadManifest(f.prefix)
 	must(t, err)
 	if slices.Contains(m.Targets["pi"].Files, path) {
 		t.Errorf("the models file must not be recorded: %s", strings.Join(m.Targets["pi"].Files, " "))
 	}
-	res, err = Install(Pi{}, f.env, Options{WriteModels: true})
-	must(t, err)
-	if got := actions(res)[path]; got != ActionKeep {
-		t.Errorf("the seeded models file = %s, want %s", got, ActionKeep)
-	}
-	must(t, os.Remove(path))
 	writeFile(t, path, customModels)
-	res, err = Install(Pi{}, f.env, Options{WriteModels: true})
+	res, err := Install(Pi{}, f.env, Options{})
 	must(t, err)
-	if got := actions(res)[path]; got != ActionKeep {
-		t.Errorf("the custom models file = %s, want %s", got, ActionKeep)
+	if got := actions(res)[path]; got != "" {
+		t.Errorf("the custom models file = %s, want no action", got)
 	}
 	assertFile(t, path, customModels, 0o600)
 }
@@ -547,7 +528,9 @@ func TestUninstallKeepsTheSharedBinaryWhileAnotherTargetRemains(t *testing.T) {
 func TestUninstallWithoutAManifestFallsBackToThePlan(t *testing.T) {
 	skipWithoutSymlinks(t)
 	f := newFixture(t)
-	_, err := Install(Pi{}, f.env, Options{WriteModels: true})
+	models := filepath.Join(f.agent, modelconfig.FileName)
+	writeFile(t, models, customModels)
+	_, err := Install(Pi{}, f.env, Options{})
 	must(t, err)
 	must(t, os.Remove(ManifestPath(f.prefix)))
 	res, err := Uninstall(Pi{}, f.env, Options{})
@@ -558,10 +541,9 @@ func TestUninstallWithoutAManifestFallsBackToThePlan(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(f.agent, "workflows/mwp/stages")); err != nil || !info.IsDir() {
 		t.Errorf("without a record no agent directory is known to be ours, so the empty stage directory stays: %v", err)
 	}
-	models, err := os.ReadFile(filepath.Join(f.agent, modelconfig.FileName))
-	must(t, err)
-	if string(models) == "" || actions(res)[filepath.Join(f.agent, modelconfig.FileName)] != "" {
-		t.Errorf("the seeded models file must stay without an action: %q", models)
+	assertFile(t, models, customModels, 0o600)
+	if got := actions(res)[models]; got != "" {
+		t.Errorf("the operator's models file must stay without an action: %s", got)
 	}
 	got := actions(res)
 	for _, path := range f.wantFiles() {

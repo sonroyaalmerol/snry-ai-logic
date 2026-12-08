@@ -73,7 +73,7 @@ func byKey(ranked []Scored, key string) Scored {
 }
 
 func TestRankLambdaShiftsThePickTowardTheCheaperModel(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	snap := testSnapshot()
 	cands := []Candidate{priced("prov/strong", 2, 8), priced("prov/cheap", 0.2, 1)}
 	est := Estimate{InTokens: 1000, OutTokens: 1000}
@@ -109,7 +109,7 @@ func TestRankLambdaShiftsThePickTowardTheCheaperModel(t *testing.T) {
 }
 
 func TestRankUsesStageLambdaFloorAndOutputTokens(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	snap := testSnapshot()
 	cands := []Candidate{priced("prov/strong", 10, 40), priced("prov/cheap", 0.01, 0.04)}
 	dist := map[string]float64{"coding": 1}
@@ -126,7 +126,7 @@ func TestRankUsesStageLambdaFloorAndOutputTokens(t *testing.T) {
 }
 
 func TestRankQualityFloorAndFallback(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	snap := testSnapshot()
 	dist := map[string]float64{"coding": 1}
 	est := Estimate{InTokens: 1000, OutTokens: 1000}
@@ -151,7 +151,7 @@ func TestRankQualityFloorAndFallback(t *testing.T) {
 }
 
 func TestRankExpectedUtilityUnderUncertainty(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	snap := testSnapshot()
 	cands := []Candidate{priced("prov/coder", 1, 1), priced("prov/allround", 1, 1)}
 	est := Estimate{InTokens: 1000, OutTokens: 1000}
@@ -184,7 +184,7 @@ func TestRankExpectedUtilityUnderUncertainty(t *testing.T) {
 }
 
 func TestRankUnknownModelsGetPriorMinusPenalty(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	snap := testSnapshot()
 	est := Estimate{InTokens: 1000, OutTokens: 1000}
 	dist := map[string]float64{"coding": 1}
@@ -201,7 +201,7 @@ func TestRankUnknownModelsGetPriorMinusPenalty(t *testing.T) {
 		t.Fatalf("partially known model = %+v, want 0.725 with the penalty on the missing label", partial)
 	}
 
-	penalized := modelconfig.DefaultRouter()
+	penalized := testRouter()
 	*penalized.UnknownPenalty = 0.3
 	if got := byKey(Rank(penalized, snap, "plan", dist, []Candidate{priced("prov/ghost", 0.2, 1)}, est), "prov/ghost"); !near(got.Q, 0.2) {
 		t.Fatalf("penalty must be configurable: %+v", got)
@@ -214,7 +214,7 @@ func TestRankUnknownModelsGetPriorMinusPenalty(t *testing.T) {
 }
 
 func TestRankQuotaShadowPriceRisesWithUtilization(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	snap := testSnapshot()
 	snap.Models["fresh"], snap.Models["drained"], snap.Models["unknown"] = uniform(90), uniform(90), uniform(90)
 	est := Estimate{InTokens: 1000, OutTokens: 1000}
@@ -243,7 +243,7 @@ func TestRankQuotaShadowPriceRisesWithUtilization(t *testing.T) {
 		t.Fatalf("utilization must be clamped to [0,1]: %+v", clamped)
 	}
 
-	custom := modelconfig.DefaultRouter()
+	custom := testRouter()
 	*custom.QuotaShadowPrice = 0.1
 	if got := Rank(custom, snap, "plan", dist, []Candidate{fresh}, est); !near(got[0].C, 0.0005+0.1*0.1) {
 		t.Fatalf("shadow price must be configurable: %+v", got)
@@ -251,7 +251,7 @@ func TestRankQuotaShadowPriceRisesWithUtilization(t *testing.T) {
 }
 
 func TestRankTiesKeepConfigOrder(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	snap := testSnapshot()
 	est := Estimate{InTokens: 1000, OutTokens: 1000}
 	dist := map[string]float64{"coding": 1}
@@ -266,7 +266,7 @@ func TestRankTiesKeepConfigOrder(t *testing.T) {
 }
 
 func TestRankAliasesOverridesAndPrices(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	snap := testSnapshot()
 	est := Estimate{InTokens: 1000, OutTokens: 1000}
 	dist := map[string]float64{"coding": 1}
@@ -300,7 +300,7 @@ func TestRankAliasesOverridesAndPrices(t *testing.T) {
 }
 
 func TestRankReferenceCostAndDegeneratePercentiles(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	snap := testSnapshot()
 	est := Estimate{InTokens: 1000, OutTokens: 1000}
 	dist := map[string]float64{"coding": 1}
@@ -350,7 +350,7 @@ func TestRankReferenceCostAndDegeneratePercentiles(t *testing.T) {
 }
 
 func TestRankContextWindowFilter(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	snap := testSnapshot()
 	dist := map[string]float64{"coding": 1}
 	big := priced("prov/strong", 1, 1)
@@ -372,7 +372,7 @@ func TestRankContextWindowFilter(t *testing.T) {
 }
 
 func TestRankClampsExtremeScores(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	snap := testSnapshot()
 	snap.Models["beyond"] = uniform(150)
 	snap.Models["below"] = uniform(0)
@@ -386,7 +386,7 @@ func TestRankClampsExtremeScores(t *testing.T) {
 }
 
 func TestRankWithoutCandidatesKeepsTheFloorSafe(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	if got := Rank(cfg, testSnapshot(), "execute", map[string]float64{"agentic": 1}, nil, Estimate{InTokens: 10, OutTokens: 10}); len(got) != 0 {
 		t.Fatalf("Rank without candidates = %+v", got)
 	}

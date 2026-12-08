@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 )
 
@@ -128,9 +129,9 @@ func JumpProblem(cur, target int, brief *string) string {
 	return ""
 }
 
-func BindStageWorker(marker ports.Marker, params *WorkerParams, isReviewTier func(string) bool) *Block {
+func BindStageWorker(marker ports.Marker, params *WorkerParams) *Block {
 	if marker.Stage == StageExecute {
-		if params.Stage != nil || params.ReviewPaths != nil || (params.Model != nil && isReviewTier != nil && isReviewTier(*params.Model)) {
+		if params.Stage != nil || params.ReviewPaths != nil || (params.Model != nil && modelconfig.IsAntigravity(*params.Model)) {
 			return &Block{Block: true, Reason: ErrExecuteWorkerReview}
 		}
 		params.RunID = nil

@@ -68,7 +68,7 @@ type Fake struct {
 	FindFn       func(provider, id string) (ports.ModelRef, bool)
 	InfoFn       func(provider, id string) (ports.ModelInfo, bool)
 	SetModelFn   func(model ports.ModelRef) bool
-	AvailableFn  func() []ports.ModelRef
+	AvailableFn  func(ctx context.Context) ([]ports.Model, error)
 	APIKeyFn     func(ctx context.Context, provider string) (string, error)
 	NewSessionFn func(ctx context.Context, spec ports.NewSessionSpec) (bool, error)
 	WaitIdleFn   func(ctx context.Context) error
@@ -368,14 +368,14 @@ func (f *Fake) APIKey(ctx context.Context, provider string) (string, error) {
 	return "", nil
 }
 
-func (f *Fake) Available() []ports.ModelRef {
+func (f *Fake) Available(ctx context.Context) ([]ports.Model, error) {
 	f.mu.Lock()
 	fn := f.AvailableFn
 	f.mu.Unlock()
 	if fn != nil {
-		return fn()
+		return fn(ctx)
 	}
-	return nil
+	return nil, nil
 }
 
 func (f *Fake) Complete(ctx context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {

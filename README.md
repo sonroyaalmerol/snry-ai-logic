@@ -35,7 +35,6 @@ Pi's agent directory as `extensions/snry-mwp-pi` and copies the workflow contrac
 | `--agent-dir DIR` | Pi's agent directory. Default `$PI_CODING_AGENT_DIR`, else `~/.pi/agent`. |
 | `--force` | Replace an existing `snry-mwp-pi` link that points elsewhere. |
 | `--dry-run` | Print the actions without writing. |
-| `--write-models` | Write the default `mwp-models.json` if it does not exist. |
 
 Set `SNRY_MWP_BIN` to make the adapter use a different binary.
 
@@ -66,21 +65,25 @@ Runs are stored in `<agentDir>/workflows/mwp/runs/`.
 
 ## Configuration
 
-Models come from `<agentDir>/mwp-models.json`. The file is optional; each top-level
-key you set replaces its default. Run `snry-mwp install --write-models` to start
-from the defaults.
+The models come from what the harnesses list: Pi's available models and the models
+the agy CLI runs (`agy models`). There is no separate model list. The optional
+`<agentDir>/mwp-models.json` only sets role preferences; each top-level key you set
+replaces the default (no preferences, so a role uses every listed model in the
+harness's order).
 
 | Key | Purpose |
 |---|---|
 | `scouts` | Discovery models for `agy_worker`, in order. |
 | `implementers` | Models `implement_worker` picks from, in order. |
-| `antigravity` | Antigravity provider and review tiers. |
-| `reviewer` | Non-Antigravity reviewer and quota fallback. |
+| `antigravity` | Antigravity model ids (bare, as `agy models` prints them) preferred for review. |
+| `reviewer` | Non-Antigravity reviewer and quota fallback, as `provider/id`. |
 | `compaction` | Models for a manual `/compact`. |
 | `preferences` | Order of suggested replacements for the primary model. |
 | `router` | Optional model routing with a decision model. |
 
-Model ids are `provider/id`. Unknown fields and invalid values are rejected; check a
+Model ids are `provider/id`, except `antigravity` entries, which are bare agy model
+ids. A preference no harness lists is reported as stale, never substituted.
+Unknown fields and invalid values are rejected; check a
 file with `snry-mwp describe --agent-dir DIR`, which exits 1 on errors.
 
 Routing example:
@@ -90,6 +93,8 @@ Routing example:
 ```
 
 `deciderMode` is `complete` (default, a chat model) or `classify` (a decision model).
+Whenever a decider is configured, it also chooses the best-value reviewer among the listed review
+models (Antigravity and Pi), by LiveBench quality against cost, whether or not `enabled` is true.
 When `router.primary.enabled` is true, the decider checks every interactive prompt. It
 skips only slash commands, extension messages, prompts with images, prompts over 16 KiB,
 prompts sent while the agent is busy or a workflow start is queued, and prompts in a

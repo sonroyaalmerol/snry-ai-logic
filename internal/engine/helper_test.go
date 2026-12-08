@@ -16,6 +16,7 @@ import (
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
@@ -81,6 +82,7 @@ func newEnv(t *testing.T) *env {
 	e.fake.FindFn = func(provider, id string) (ports.ModelRef, bool) {
 		return ports.ModelRef{Provider: provider, ID: id}, true
 	}
+	e.fake.AvailableFn = listModels(testPiInventory()...)
 	e.fake.APIKeyFn = func(context.Context, string) (string, error) { return mockKey, nil }
 	e.fake.SelectFn = func(_ context.Context, title string, options []string) (string, bool) {
 		e.mu.Lock()
@@ -90,8 +92,32 @@ func newEnv(t *testing.T) *env {
 	}
 	e.runner = &workertest.Runner{}
 	e.runner.Handler = e.route
-	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: agentDir, Endpoints: e.endpoints})
+	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: agentDir, Endpoints: e.endpoints, Models: testPrefs()})
 	return e
+}
+
+func testPiInventory() []ports.ModelRef {
+	return []ports.ModelRef{
+		{Provider: "zai", ID: "glm-5.3-flash"},
+		{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"},
+		{Provider: "opencode-go", ID: "mimo-v2.6-flash"},
+		{Provider: "zai", ID: "glm-5.4"},
+		{Provider: "ollama-cloud", ID: "kimi-k2.7-code"},
+		{Provider: "opencode-go", ID: "deepseek-v4.1-flash"},
+	}
+}
+
+const agyModelsListing = "gemini-4-hydrogen-low\tGemini 4 Hydrogen Low\ngemini-4-carbon-medium\tGemini 4 Carbon Medium\n"
+
+func testPrefs() modelconfig.Config {
+	return modelconfig.Config{
+		Scouts:       []string{"zai/glm-5.3-flash", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
+		Implementers: []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"},
+		Antigravity:  []string{"gemini-4-hydrogen-low", "gemini-4-carbon-medium"},
+		Reviewer:     []string{"zai/glm-5.4"},
+		Compaction:   []string{"zai/glm-5.3-flash", "zai/glm-5.4"},
+		Preferences:  []string{"zai/glm-5.3-flash", "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "opencode-go/mimo-v2.6-flash"},
+	}
 }
 
 func copyContracts(t *testing.T, agentDir string) {
@@ -115,6 +141,8 @@ func (e *env) exec(call workertest.Call) (worker.Result, error) {
 	switch {
 	case call.Name == "agy" && call.Args[0] == "usage":
 		return workertest.OK(fmt.Sprintf(`{"command":{"data":{"groups":[{"name":"Gemini Models","buckets":[{"remaining_fraction":%v}]}]}}}`, e.geminiRemaining)), nil
+	case call.Name == "agy" && call.Args[0] == "models":
+		return workertest.OK(agyModelsListing), nil
 	case call.Name == "agy":
 		if e.onAgy != nil {
 			e.onAgy()
@@ -391,6 +419,14 @@ func labels(options []string) []string {
 		out = append(out, strings.SplitN(option, " — ", 2)[0])
 	}
 	return out
+}
+
+func listModels(refs ...ports.ModelRef) func(context.Context) ([]ports.Model, error) {
+	models := make([]ports.Model, 0, len(refs))
+	for _, ref := range refs {
+		models = append(models, ports.Model{Provider: ref.Provider, ID: ref.ID})
+	}
+	return func(context.Context) ([]ports.Model, error) { return models, nil }
 }
 
 func (e *env) startQuotaServer() {

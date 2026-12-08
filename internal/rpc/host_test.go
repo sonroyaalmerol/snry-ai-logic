@@ -32,8 +32,8 @@ func expectWire(t *testing.T, h *harness, base int, method, want string) string 
 func TestRemoteHostWireShapes(t *testing.T) {
 	h := newHarness(t)
 	h.init()
-	h.fake.AvailableFn = func() []ports.ModelRef {
-		return []ports.ModelRef{{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"}}
+	h.fake.AvailableFn = func(context.Context) ([]ports.Model, error) {
+		return []ports.Model{{Provider: "ollama-cloud", ID: "mimo-v2.6-flash", Name: "Mimo v2.6 Flash"}}, nil
 	}
 	h.fake.CompleteFn = func(context.Context, ports.CompleteRequest) (ports.CompleteResponse, error) {
 		return ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "ok"}}, Usage: json.RawMessage(`{"totalTokens":3}`)}, nil
@@ -184,9 +184,9 @@ func TestRemoteHostWireShapes(t *testing.T) {
 	expectWire(t, h, 0, rpc.MethodModelsSetModel, `{"model":{"provider":"zai","id":"glm-5.3-flash"}}`)
 	models.SetThinking("high")
 	expectWire(t, h, 0, rpc.MethodModelsSetThinking, `{"level":"high"}`)
-	available := models.Available()
-	if len(available) != 1 || available[0] != (ports.ModelRef{Provider: "ollama-cloud", ID: "mimo-v2.6-flash"}) {
-		t.Fatalf("available = %+v", available)
+	available, err := models.Available(ctx)
+	if err != nil || len(available) != 1 || available[0] != (ports.Model{Provider: "ollama-cloud", ID: "mimo-v2.6-flash", Name: "Mimo v2.6 Flash"}) {
+		t.Fatalf("available = %+v, %v", available, err)
 	}
 	expectWire(t, h, 0, rpc.MethodModelsAvailable, `{}`)
 	h.fake.APIKeyFn = func(context.Context, string) (string, error) { return "mock-key", nil }
@@ -339,8 +339,8 @@ func TestRemoteHostFailsClosed(t *testing.T) {
 		t.Fatalf("newSession = %v, %v", cancelled, err)
 	}
 	models := host.Models()
-	if models.Current() != nil || len(models.Available()) != 0 {
-		t.Fatal("model reads must fail closed")
+	if available, err := models.Available(ctx); models.Current() != nil || len(available) != 0 || err == nil || err.Error() != "adapter is gone" {
+		t.Fatalf("model reads must fail closed: %+v %v", available, err)
 	}
 	if _, ok := models.Find("zai", "glm-5.4"); ok {
 		t.Fatal("find must fail closed")

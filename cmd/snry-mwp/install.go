@@ -12,13 +12,12 @@ import (
 )
 
 type installOpts struct {
-	target      string
-	host        string
-	prefix      string
-	agentDir    string
-	force       bool
-	dryRun      bool
-	writeModels bool
+	target   string
+	host     string
+	prefix   string
+	agentDir string
+	force    bool
+	dryRun   bool
 }
 
 func installFlags(args []string, uninstall bool) (installOpts, error) {
@@ -33,9 +32,8 @@ func installFlags(args []string, uninstall bool) (installOpts, error) {
 		flagAgentDir: &opts.agentDir,
 	}
 	flags := map[string]*bool{
-		flagForce:       &opts.force,
-		flagDryRun:      &opts.dryRun,
-		flagWriteModels: &opts.writeModels,
+		flagForce:  &opts.force,
+		flagDryRun: &opts.dryRun,
 	}
 	for len(args) > 0 {
 		arg := args[0]
@@ -64,8 +62,6 @@ func installFlags(args []string, uninstall bool) (installOpts, error) {
 	switch {
 	case uninstall && opts.force:
 		return opts, fmt.Errorf(ErrUninstallFlagFmt, flagForce)
-	case uninstall && opts.writeModels:
-		return opts, fmt.Errorf(ErrUninstallFlagFmt, flagWriteModels)
 	case opts.host != "" && opts.target != "" && opts.host != opts.target:
 		return opts, fmt.Errorf(ErrInstallHostConflictFmt, command, flagHost, opts.host, opts.target)
 	case opts.host != "":
@@ -89,7 +85,7 @@ func installCommand(args []string, uninstall bool, stdout, stderr io.Writer) int
 	if err != nil {
 		return fail(stderr, err)
 	}
-	options := install.Options{Force: opts.force, DryRun: opts.dryRun, WriteModels: opts.writeModels}
+	options := install.Options{Force: opts.force, DryRun: opts.dryRun}
 	res := install.Result{}
 	if uninstall {
 		res, err = install.Uninstall(target, env, options)

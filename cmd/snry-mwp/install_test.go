@@ -39,7 +39,6 @@ func TestInstallUsageErrors(t *testing.T) {
 		{[]string{cmdInstall, flagHost, "nope", flagPrefix, "x"}, "snry-mwp: unknown target \"nope\"\n\n"},
 		{[]string{cmdUninstall, flagHost, "nope"}, "snry-mwp: unknown target \"nope\"\n\n"},
 		{[]string{cmdUninstall, flagForce}, "snry-mwp: uninstall takes no --force\n\n"},
-		{[]string{cmdUninstall, flagWriteModels}, "snry-mwp: uninstall takes no --write-models\n\n"},
 		{[]string{cmdUninstall, flagForce, flagDryRun}, "snry-mwp: uninstall takes no --force\n\n"},
 		{[]string{cmdInstall, "nope", flagPrefix, "x"}, "snry-mwp: unknown target \"nope\"\n\n"},
 		{[]string{cmdUninstall, "nope"}, "snry-mwp: unknown target \"nope\"\n\n"},
@@ -51,9 +50,10 @@ func TestInstallUsageErrors(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"install [target] [--host HOST] [--prefix DIR] [--agent-dir DIR] [--force] [--dry-run] [--write-models]",
+		"install [target] [--host HOST] [--prefix DIR] [--agent-dir DIR] [--force] [--dry-run]",
 		"uninstall [target] [--host HOST] [--prefix DIR] [--agent-dir DIR] [--dry-run]",
 		"--host selects the target like the positional argument",
+		"Models come from what Pi and the agy CLI list; the optional mwp-models.json only sets role preferences",
 		fmt.Sprintf(InstallTargetsFmt, strings.Join(install.Names(), ", "), defaultTarget),
 	} {
 		if !strings.Contains(usageText, want) {
@@ -157,15 +157,15 @@ func TestInstallDefaultsToThePiTargetAndItsAgentDir(t *testing.T) {
 	prefix := filepath.Join(t.TempDir(), "prefix")
 	t.Setenv("PI_CODING_AGENT_DIR", agent)
 	var stdout, stderr bytes.Buffer
-	code := run([]string{cmdInstall, flagPrefix, prefix, flagWriteModels}, bytes.NewReader(nil), &stdout, &stderr)
+	code := run([]string{cmdInstall, flagPrefix, prefix}, bytes.NewReader(nil), &stdout, &stderr)
 	if code != exitOK || stderr.Len() != 0 {
 		t.Fatalf("install = %d, %q", code, stderr.String())
 	}
 	if target, err := os.Readlink(filepath.Join(agent, "extensions", "snry-mwp-pi")); err != nil || target != filepath.Join(prefix, "adapters", "pi") {
 		t.Fatalf("link = %q, %v, want the adapter under %s", target, err, prefix)
 	}
-	if _, err := modelconfig.Load(agent, nil); err != nil {
-		t.Errorf("the seeded models file must load: %v", err)
+	if fileExists(filepath.Join(agent, modelconfig.FileName)) {
+		t.Errorf("install must not write %s: the models come from what Pi lists", modelconfig.FileName)
 	}
 	m, err := install.LoadManifest(prefix)
 	must(t, err)
@@ -242,14 +242,14 @@ func TestInstallAgyHost(t *testing.T) {
 	path := filepath.Join(root, "bin")
 	t.Setenv("PATH", path)
 	var stdout, stderr bytes.Buffer
-	code := run([]string{cmdInstall, flagHost, "agy", flagPrefix, prefix, flagAgentDir, config, flagWriteModels}, bytes.NewReader(nil), &stdout, &stderr)
+	code := run([]string{cmdInstall, flagHost, "agy", flagPrefix, prefix, flagAgentDir, config}, bytes.NewReader(nil), &stdout, &stderr)
 	if code != exitOK || stderr.Len() != 0 {
 		t.Fatalf("install --host agy = %d, %q", code, stderr.String())
 	}
 	bundle := filepath.Join(prefix, "adapters", "agy")
 	bin := filepath.Join(prefix, "bin", "snry-mwp")
 	link := filepath.Join(config, "plugins", "snry-mwp")
-	for _, want := range []string{
+	wants := []string{
 		fmt.Sprintf(InstallLineFmt, install.ActionInstall, bin),
 		fmt.Sprintf(InstallLineFmt, install.ActionInstall, filepath.Join(bundle, "README.md")),
 		fmt.Sprintf(InstallLineFmt, install.ActionInstall, filepath.Join(bundle, "rules", "mwp.md")),
@@ -258,12 +258,15 @@ func TestInstallAgyHost(t *testing.T) {
 		fmt.Sprintf(InstallLineFmt, install.ActionInstall, filepath.Join(bundle, "hooks.json")),
 		fmt.Sprintf(InstallLinkFmt, install.ActionLink, link, bundle),
 		fmt.Sprintf(InstallLineFmt, install.ActionInstall, filepath.Join(state, "workflows", "mwp", "stages", "04_execute", "CONTEXT.md")),
-		fmt.Sprintf(InstallLineFmt, install.ActionInstall, filepath.Join(state, "mwp-models.json")),
 		fmt.Sprintf(InstallDoneFmt, version, "agy") + fmt.Sprintf(InstallHintFmt, install.HintNoAgy) + fmt.Sprintf(InstallHintFmt, install.HintNoPi),
-	} {
+	}
+	for _, want := range wants {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("install --host agy stdout lacks %q: %s", want, stdout.String())
 		}
+	}
+	if fileExists(filepath.Join(state, modelconfig.FileName)) {
+		t.Errorf("install must not write a models file into %s: the models come from what agy lists", state)
 	}
 	if strings.Contains(stdout.String(), filepath.Join(config, "workflows")) {
 		t.Errorf("the contracts must go to the state dir, not the agy config dir: %s", stdout.String())
@@ -325,8 +328,8 @@ func TestInstallAgyHost(t *testing.T) {
 	if target, err := os.Readlink(link); err != nil || target != bundle {
 		t.Fatalf("link = %q, %v, want %s", target, err, bundle)
 	}
-	if _, err := modelconfig.Load(state, nil); err != nil {
-		t.Errorf("the seeded models file must load from the state dir: %v", err)
+	if _, err := os.Stat(filepath.Join(state, modelconfig.FileName)); !os.IsNotExist(err) {
+		t.Errorf("install --host agy must not write %s: %v", modelconfig.FileName, err)
 	}
 	m, err := install.LoadManifest(prefix)
 	must(t, err)
@@ -354,13 +357,18 @@ func TestInstallAgyHost(t *testing.T) {
 	keep := filepath.Join(state, "workflows", "mwp", "runs", "run-x", "state.json")
 	must(t, os.MkdirAll(filepath.Dir(keep), 0o755))
 	must(t, os.WriteFile(keep, []byte("{}\n"), 0o600))
+	modelsFile := filepath.Join(state, modelconfig.FileName)
+	must(t, os.WriteFile(modelsFile, []byte("{\"antigravity\":[\"gemini-x\"]}\n"), 0o600))
 	stdout.Reset()
 	code = run([]string{cmdUninstall, flagHost, "agy", flagPrefix, prefix, flagAgentDir, config}, bytes.NewReader(nil), &stdout, &stderr)
 	if code != exitOK || stderr.Len() != 0 || !strings.HasSuffix(stdout.String(), fmt.Sprintf(UninstallDoneFmt, "agy")) || !strings.Contains(stdout.String(), fmt.Sprintf(InstallLinkFmt, install.ActionUnlink, link, bundle)) || strings.Contains(stdout.String(), "note: ") {
 		t.Fatalf("uninstall --host agy = %d, %q %q", code, stdout.String(), stderr.String())
 	}
-	if fileExists(link) || fileExists(prefix) || !fileExists(config) || !fileExists(keep) || !fileExists(filepath.Join(state, "mwp-models.json")) {
-		t.Error("uninstall must remove the link and the prefix and keep the agy config dir, runs and the models file")
+	if fileExists(link) || fileExists(prefix) || !fileExists(config) || !fileExists(keep) {
+		t.Error("uninstall must remove the link and the prefix and keep the agy config dir and runs")
+	}
+	if got := readFile(t, modelsFile); string(got) != "{\"antigravity\":[\"gemini-x\"]}\n" {
+		t.Errorf("uninstall must keep the operator's models file: %q", got)
 	}
 }
 

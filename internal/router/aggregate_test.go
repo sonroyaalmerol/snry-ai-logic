@@ -5,8 +5,6 @@ import (
 	"math"
 	"strings"
 	"testing"
-
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 )
 
 const categoriesJSON = `{
@@ -152,7 +150,7 @@ func TestImportedSnapshotRanksModels(t *testing.T) {
 	}
 	p10, p90 := Percentiles(aggregated)
 	snap := Snapshot{Models: aggregated, P10: p10, P90: p90}
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	cfg.Categories = map[string]map[string]float64{"coding": {"coding": 0.8, "agentic_coding": 0.2}}
 	cfg.Aliases = map[string]string{"prov/alpha": "alpha", "prov/beta": "beta"}
 	ranked := Rank(cfg, snap, "review", map[string]float64{"coding": 1}, []Candidate{{Key: "prov/beta"}, {Key: "prov/alpha"}}, Estimate{})

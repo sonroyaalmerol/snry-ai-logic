@@ -120,18 +120,7 @@ func (Agy) Plan(env Env, opts Options, rec TargetRecord) ([]Op, error) {
 		ops = append(ops, Op{Kind: OpFile, Path: filepath.Join(adapter, name), Data: data})
 	}
 	ops = append(ops, Op{Kind: OpLink, Path: PluginLink(rec.AgentDir), Target: adapter})
-	ops, err = appendContracts(ops, env, rec.StateDir)
-	if err != nil {
-		return nil, err
-	}
-	if opts.WriteModels {
-		op, err := modelsFile(rec.StateDir)
-		if err != nil {
-			return nil, err
-		}
-		ops = append(ops, op)
-	}
-	return ops, nil
+	return appendContracts(ops, env, rec.StateDir)
 }
 
 func (Agy) Hints(env Env, rec TargetRecord) []string {

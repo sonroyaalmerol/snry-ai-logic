@@ -53,7 +53,7 @@ func TestDecideStageFollowsThePolicyTable(t *testing.T) {
 }
 
 func TestVerdictRequestsAJudgementOfThePromptAlone(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	models := newScripted(`{"f":0.1,"s":"e","sp":0.9}`)
 	classifier := NewClassifier()
 	prompt := "Change the retry delay to 45 seconds and update the scheduler tests."
@@ -92,7 +92,7 @@ func TestVerdictRequestsAJudgementOfThePromptAlone(t *testing.T) {
 }
 
 func TestVerdictCachesAcrossStagesAndWhitespace(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	models := newScripted(`{"f":0.2,"s":"r","sp":0.8}`)
 	classifier := NewClassifier()
 	ctx := context.Background()
@@ -123,7 +123,7 @@ func TestVerdictCacheIsNamespacedByDeciderAndMode(t *testing.T) {
 		verdictFollowupQuestion: {Type: questionBool, Probability: 0.3},
 		verdictStageQuestion:    choice("execute", map[string]float64{"execute": 0.9}, 0.9),
 	}})
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	if _, source, err := classifier.Verdict(ctx, chat, cfg, prompt, true); err != nil || source != SourceClassifier || len(chat.calls) != 1 {
 		t.Fatalf("first = %q %v after %d calls", source, err, len(chat.calls))
 	}
@@ -150,7 +150,7 @@ func TestVerdictCacheIsNamespacedByDeciderAndMode(t *testing.T) {
 }
 
 func TestVerdictParsesLenientlyAndClamps(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	cases := map[string]struct {
 		reply string
 		want  Verdict
@@ -177,7 +177,7 @@ func TestVerdictParsesLenientlyAndClamps(t *testing.T) {
 }
 
 func TestVerdictErrorsNeverCache(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	ctx := context.Background()
 	replies := map[string]func(int, ports.CompleteRequest) (ports.CompleteResponse, error){
 		"not json": func(int, ports.CompleteRequest) (ports.CompleteResponse, error) { return textReply("execute"), nil },
@@ -224,7 +224,7 @@ func TestVerdictErrorsNeverCache(t *testing.T) {
 	if _, _, err := classifier.Verdict(ctx, nil, cfg, "Change the retry delay", true); !errors.Is(err, ErrDeciderUnavailable) {
 		t.Fatalf("nil models must fail: %v", err)
 	}
-	keyless := modelconfig.DefaultRouter()
+	keyless := testRouter()
 	keyless.Decider = "no-provider-slash"
 	if _, _, err := classifier.Verdict(ctx, newScripted(`{"f":0.1}`), keyless, "Change the retry delay", true); !errors.Is(err, ErrDeciderUnavailable) {
 		t.Fatalf("a decider without a provider must fail: %v", err)
@@ -232,7 +232,7 @@ func TestVerdictErrorsNeverCache(t *testing.T) {
 }
 
 func TestVerdictHonoursTheTimeoutAndRecovers(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	cfg.Primary = &modelconfig.PrimaryRouter{Enabled: true, TimeoutMs: 200}
 	slow := newScripted("")
 	slow.CompleteFn = func(ctx context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {
@@ -249,7 +249,7 @@ func TestVerdictHonoursTheTimeoutAndRecovers(t *testing.T) {
 		t.Fatalf("calls = %d, want 1", len(slow.calls))
 	}
 
-	plain := modelconfig.DefaultRouter()
+	plain := testRouter()
 	zero := modelconfig.Router{}
 	if verdictTimeout(plain) != 2500*time.Millisecond || verdictTimeout(zero) != 2500*time.Millisecond || verdictTimeout(cfg) != 200*time.Millisecond {
 		t.Fatal("the timeout must default to 2500 ms and follow primary.timeoutMs")
@@ -257,7 +257,7 @@ func TestVerdictHonoursTheTimeoutAndRecovers(t *testing.T) {
 }
 
 func TestVerdictCacheIsBoundedSeparately(t *testing.T) {
-	cfg := modelconfig.DefaultRouter()
+	cfg := testRouter()
 	models := newScripted(`{"f":0.1,"s":"n","sp":0.5}`)
 	classifier := NewClassifier()
 	ctx := context.Background()

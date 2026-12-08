@@ -2,6 +2,7 @@ package router
 
 const (
 	DetailGeminiCheckUnavailable = "Gemini quota check unavailable"
+	DetailEveryProviderSkipped   = "every implementer provider is skipped after a quota failure; call again after its quota resets"
 
 	ImplementerPromptRole            = "You are the implementation worker for an autonomous coding workflow. An orchestrator reviews your result."
 	ImplementerPromptRules           = "Implement the plan in this repository: edit files, then run the plan's checks and fix failures you caused. Follow the repository's conventions. Do not commit, push, or switch branches unless the task says so. Do not touch unrelated files or revert changes you did not make."
