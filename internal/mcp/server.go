@@ -210,6 +210,7 @@ type server struct {
 	queueMu sync.Mutex
 	queue   []*pendingCall
 	running bool
+	stopped bool
 	calls   map[string]*pendingCall
 	wg      sync.WaitGroup
 
@@ -236,6 +237,9 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, h Handler, info Server
 	case <-ctx.Done():
 		err = ctx.Err()
 	}
+	s.queueMu.Lock()
+	s.stopped = true
+	s.queueMu.Unlock()
 	s.wg.Wait()
 	return err
 }
@@ -481,6 +485,11 @@ func (s *server) enqueue(call *pendingCall) {
 	call.ctx, call.cancel = context.WithCancel(s.ctx)
 	key := idKey(call.id)
 	s.queueMu.Lock()
+	if s.stopped {
+		s.queueMu.Unlock()
+		call.cancel()
+		return
+	}
 	s.calls[key] = call
 	s.queue = append(s.queue, call)
 	if !s.running {
