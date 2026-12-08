@@ -218,14 +218,17 @@ type server struct {
 	caps    clientCapabilities
 	pending map[string]chan *message
 	nextID  atomic.Int64
+	abort   context.CancelCauseFunc
 }
 
 func Serve(ctx context.Context, r io.Reader, w io.Writer, h Handler, info ServerInfo) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	s := &server{w: w, handler: h, info: info, calls: map[string]*pendingCall{}, pending: map[string]chan *message{}}
-	s.ctx = context.WithValue(ctx, clientKey{}, &Client{s: s})
+	serveCtx, abort := context.WithCancelCause(ctx)
+	defer abort(nil)
+	s := &server{w: w, handler: h, info: info, abort: abort, calls: map[string]*pendingCall{}, pending: map[string]chan *message{}}
+	s.ctx = context.WithValue(serveCtx, clientKey{}, &Client{s: s})
 	finished := make(chan error, 1)
 	go func() { finished <- s.read(r) }()
 	var err error
@@ -234,8 +237,11 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, h Handler, info Server
 		if errors.Is(err, io.EOF) {
 			err = nil
 		}
-	case <-ctx.Done():
-		err = ctx.Err()
+	case <-serveCtx.Done():
+		err = context.Cause(serveCtx)
+	}
+	if cause := context.Cause(serveCtx); cause != nil && !errors.Is(cause, context.Canceled) {
+		err = cause
 	}
 	s.queueMu.Lock()
 	s.stopped = true
@@ -599,5 +605,11 @@ func (s *server) write(value any) error {
 	defer s.writeMu.Unlock()
 	encoder := json.NewEncoder(s.w)
 	encoder.SetEscapeHTML(false)
-	return encoder.Encode(value)
+	if err := encoder.Encode(value); err != nil {
+		if s.abort != nil {
+			s.abort(err)
+		}
+		return err
+	}
+	return nil
 }

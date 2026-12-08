@@ -808,11 +808,23 @@ func TestProgressStillFlowsDuringBlockedCall(t *testing.T) {
 	}
 }
 
-func TestWriteFailure(t *testing.T) {
+func TestWriteFailureEndsServe(t *testing.T) {
 	h := &fakeHandler{}
-	err := mcp.Serve(context.Background(), strings.NewReader(line(1, "ping", nil)+"\n"), failingWriter{}, h, info)
-	if err != nil {
-		t.Fatalf("write failures must not stop serving: %v", err)
+	inr, inw := io.Pipe()
+	defer inw.Close()
+	defer inr.Close()
+	done := make(chan error, 1)
+	go func() { done <- mcp.Serve(context.Background(), inr, failingWriter{}, h, info) }()
+	if _, err := fmt.Fprintln(inw, line(1, "ping", nil)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "stdout closed") {
+			t.Fatalf("Serve err = %v, want the write failure", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Serve kept running after a write failure")
 	}
 }
 
