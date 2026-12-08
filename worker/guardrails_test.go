@@ -269,7 +269,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 	if !slices.Equal(pi.Args[:len(pi.Args)-1], wantPi) {
 		t.Fatalf("pi argv = %q", pi.Args)
 	}
-	if pi.Opts != (worker.RunOpts{Cwd: e.repo, Timeout: 90 * time.Second, MaxBuffer: 4 * 1024 * 1024}) {
+	if pi.Opts != (worker.RunOpts{Cwd: e.repo, Timeout: 10 * time.Minute, Idle: 90 * time.Second, MaxBuffer: 4 * 1024 * 1024}) {
 		t.Fatalf("pi opts = %+v", pi.Opts)
 	}
 	wantTask := fmt.Sprintf(worker.BaseTaskFmt, reviewTask) + fmt.Sprintf(worker.StageContractFmt, "REVIEW CONTRACT: review only.") + fmt.Sprintf(worker.ImplementationHandoffFmt, "Test scope: retry.go") + fmt.Sprintf(worker.ScopedDiffReviewFmt, reviewDiff)
@@ -763,5 +763,32 @@ func TestAgyWorkerHandoffTruncation(t *testing.T) {
 	must(t, err)
 	if !strings.HasSuffix(string(content), "\n\n[Handoff truncated at 4 KiB.]\n") || len(content) > 4096 || len(content) < 4000 {
 		t.Fatalf("truncated handoff = %d bytes", len(content))
+	}
+}
+
+func TestGuardrails_ExecIdleTimeout(t *testing.T) {
+	runner := worker.ExecRunner{}
+	ctx := context.Background()
+	busy, err := runner.Run(ctx, "sh", []string{"-c", "for i in 1 2 3 4 5 6; do echo $i; sleep 0.15; done"}, worker.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, Idle: 400 * time.Millisecond, MaxBuffer: 1024}, nil)
+	must(t, err)
+	if busy.Killed || busy.Code != 0 || busy.Stdout != "1\n2\n3\n4\n5\n6\n" {
+		t.Fatalf("a process that keeps writing must outlive the idle window: %+v", busy)
+	}
+
+	started := time.Now()
+	stalled, err := runner.Run(ctx, "sh", []string{"-c", "echo start; sleep 5"}, worker.RunOpts{Cwd: t.TempDir(), Timeout: 10 * time.Second, Idle: 300 * time.Millisecond, MaxBuffer: 1024}, nil)
+	must(t, err)
+	if !stalled.Killed || stalled.Code == 0 {
+		t.Fatalf("a silent process must be killed after the idle window: %+v", stalled)
+	}
+	if elapsed := time.Since(started); elapsed > 3*time.Second {
+		t.Fatalf("idle kill took %s", elapsed)
+	}
+
+	started = time.Now()
+	capped, err := runner.Run(ctx, "sh", []string{"-c", "while true; do echo x; sleep 0.05; done"}, worker.RunOpts{Cwd: t.TempDir(), Timeout: 400 * time.Millisecond, Idle: 300 * time.Millisecond, MaxBuffer: 1 << 20}, nil)
+	must(t, err)
+	if !capped.Killed || time.Since(started) > 3*time.Second {
+		t.Fatalf("the overall timeout must still cap an active process: %+v", capped)
 	}
 }

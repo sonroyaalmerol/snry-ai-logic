@@ -72,7 +72,7 @@ func DiffCitations(diff string) map[string]bool {
 	evidence := map[string]bool{}
 	path := ""
 	number := 0
-	for _, line := range strings.Split(diff, "\n") {
+	for line := range strings.SplitSeq(diff, "\n") {
 		switch {
 		case strings.HasPrefix(line, "diff --git "):
 			path = ""
@@ -116,7 +116,7 @@ func ScoutFiles(ctx context.Context, runner Runner, cwd, query string) (string, 
 		return "", errors.New(ErrScoutListPaths)
 	}
 	var paths []string
-	for _, path := range strings.Split(result.Stdout, "\x00") {
+	for path := range strings.SplitSeq(result.Stdout, "\x00") {
 		if SourcePath(path) && strings.Contains(path, query) {
 			paths = append(paths, path)
 		}
@@ -133,7 +133,7 @@ func ScoutFiles(ctx context.Context, runner Runner, cwd, query string) (string, 
 
 func ScoutSearch(ctx context.Context, runner Runner, cwd, query, path string) (string, error) {
 	if path != "" {
-		for _, part := range strings.Split(path, "/") {
+		for part := range strings.SplitSeq(path, "/") {
 			if part == "" || strings.HasPrefix(part, ".") {
 				return "", errors.New(ErrScoutScope)
 			}
@@ -152,7 +152,7 @@ func ScoutSearch(ctx context.Context, runner Runner, cwd, query, path string) (s
 		return "", errors.New(ErrScoutSearch)
 	}
 	var matches []string
-	for _, line := range strings.Split(result.Stdout, "\n") {
+	for line := range strings.SplitSeq(result.Stdout, "\n") {
 		groups := headLineRe.FindStringSubmatch(line)
 		if groups == nil || !SourcePath(groups[1]) {
 			continue
@@ -207,7 +207,8 @@ func ScoutRead(ctx context.Context, runner Runner, cwd, path string, line, limit
 }
 
 const (
-	scoutTimeout   = 90 * time.Second
+	scoutTimeout   = 10 * time.Minute
+	scoutIdle      = 90 * time.Second
 	scoutMaxBuffer = 4 * 1024 * 1024
 )
 
@@ -288,7 +289,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, agentDir, model, t
 	if feed != nil {
 		onLine = JSONLines(PiEventLines, feed)
 	}
-	result, err := runner.Run(ctx, cfg.piBinary(), args, RunOpts{Cwd: strings.TrimSpace(git.Stdout), Timeout: scoutTimeout, MaxBuffer: scoutMaxBuffer}, onLine)
+	result, err := runner.Run(ctx, cfg.piBinary(), args, RunOpts{Cwd: strings.TrimSpace(git.Stdout), Timeout: scoutTimeout, Idle: scoutIdle, MaxBuffer: scoutMaxBuffer}, onLine)
 	if err != nil {
 		return Result{}, err
 	}
@@ -302,7 +303,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, agentDir, model, t
 	if diff != "" {
 		evidence = DiffCitations(diff)
 	}
-	for _, line := range strings.Split(result.Stdout, "\n") {
+	for line := range strings.SplitSeq(result.Stdout, "\n") {
 		if !strings.HasPrefix(line, "{") {
 			continue
 		}

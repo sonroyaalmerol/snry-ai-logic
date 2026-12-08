@@ -21,6 +21,7 @@ const (
 type RunOpts struct {
 	Cwd       string
 	Timeout   time.Duration
+	Idle      time.Duration
 	MaxBuffer int
 }
 
@@ -45,10 +46,12 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 		onLine = func(string) {}
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	if opts.Timeout > 0 {
-		runCtx, cancel = context.WithTimeout(ctx, opts.Timeout)
-	}
 	defer cancel()
+	if opts.Timeout > 0 {
+		var stop context.CancelFunc
+		runCtx, stop = context.WithTimeout(runCtx, opts.Timeout)
+		defer stop()
+	}
 
 	cmd := exec.Command(name, args...)
 	cmd.Dir = opts.Cwd
@@ -72,7 +75,7 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 	readers.Add(2)
 	go func() {
 		defer readers.Done()
-		pumpLines(stdout, state, onLine)
+		pumpLines(idleReader(stdout, opts.Idle, cancel), state, onLine)
 	}()
 	go func() {
 		defer readers.Done()
@@ -105,8 +108,7 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 		Truncated: state.truncated,
 	}
 	if waitErr != nil {
-		var exitErr *exec.ExitError
-		if errors.As(waitErr, &exitErr) {
+		if exitErr, ok := errors.AsType[*exec.ExitError](waitErr); ok {
 			res.Code = exitErr.ExitCode()
 		} else {
 			res.Code = 1
@@ -169,6 +171,30 @@ func (s *streamState) stderrText() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return string(s.stderr)
+}
+
+type activityReader struct {
+	r     io.Reader
+	idle  time.Duration
+	timer *time.Timer
+}
+
+func idleReader(r io.Reader, idle time.Duration, expire func()) io.Reader {
+	if idle <= 0 {
+		return r
+	}
+	return &activityReader{r: r, idle: idle, timer: time.AfterFunc(idle, expire)}
+}
+
+func (a *activityReader) Read(p []byte) (int, error) {
+	n, err := a.r.Read(p)
+	if n > 0 {
+		a.timer.Reset(a.idle)
+	}
+	if err != nil {
+		a.timer.Stop()
+	}
+	return n, err
 }
 
 func pumpLines(rd io.Reader, state *streamState, onLine func(string)) {
