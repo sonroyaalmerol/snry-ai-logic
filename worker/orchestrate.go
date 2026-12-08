@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -310,6 +309,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		feed.Add(note)
 	}
 
+	col := &agyCollector{}
 	var result Result
 	if discovery || useReviewer {
 		result, err = RunScout(ctx, w.deps.Runner, w.deps.Config, store.AgentDir, modelID, task, cwd, diff, feed)
@@ -322,7 +322,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 			"--print-timeout", "170s",
 			"--print", task + AgyPromptSuffix,
 		}
-		result, err = w.deps.Runner.Run(ctx, "agy", args, RunOpts{Cwd: cwd, Timeout: reviewTimeout, MaxBuffer: reviewMaxBuffer}, JSONLines(NewAgyParser().Parse, feed))
+		result, err = w.deps.Runner.Run(ctx, "agy", args, RunOpts{Cwd: cwd, Timeout: reviewTimeout, MaxBuffer: reviewMaxBuffer}, teeLines(col.line, JSONLines(NewAgyParser().Parse, feed)))
 	}
 	feed.Finish(FeedDone)
 	if err != nil {
@@ -332,17 +332,21 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	stdout := strings.TrimSpace(result.Stdout)
 	stderr := strings.TrimSpace(result.Stderr)
 	code := result.Code
-	if !discovery && !useReviewer && code == 0 && !result.Killed && !result.Truncated {
-		stdout, stderr, code = agyFinalResult(result.Stdout, stderr, code)
+	if !discovery && !useReviewer && code == 0 && !result.Killed {
+		col.fromStdout(result.Stdout)
+		stdout, stderr, code = agyFinalResult(col, stderr, code)
 	}
 
 	details := map[string]any{"model": modelID, "exitCode": code}
+	if result.Truncated {
+		details["truncated"] = true
+	}
 	suffix := ""
 	if routed.key != "" {
 		details["router"] = routerNotes
 		suffix = routerSuffix(routerNotes)
 	}
-	if stage != "" && code == 0 && !result.Killed && !result.Truncated && stdout != "" {
+	if stage != "" && code == 0 && !result.Killed && stdout != "" {
 		return w.saveStagedResult(host, store, saveStagedOpts{
 			runID:     runID,
 			stage:     stage,
@@ -359,11 +363,6 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 
 	var text string
 	switch {
-	case result.Truncated:
-		text = fmt.Sprintf(ExceededOutputFmt, workerName)
-		if stage == "" {
-			text += "\n" + firstNonEmpty(stdout, stderr)
-		}
 	case result.Killed:
 		if ctx.Err() != nil {
 			text = fmt.Sprintf(CancelledFmt, workerName)
@@ -389,7 +388,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		}
 	}
 
-	if ctx.Err() == nil && !result.Truncated && !result.Killed && code != 0 && !availability.TimeoutFailure(text) && availability.AvailabilityFailure(text) {
+	if ctx.Err() == nil && !result.Killed && code != 0 && !availability.TimeoutFailure(text) && availability.AvailabilityFailure(text) {
 		w.addAwaiting(role)
 		reason := availability.FailureLabel(text)
 		replacement, err := availability.ChooseReplacement(ctx, host, role, original, selected, candidates, reason, true)
@@ -407,7 +406,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	return ToolResult{
 		Text:    text,
 		Details: details,
-		IsError: code != 0 || result.Killed || result.Truncated || (stage != "" && stdout == ""),
+		IsError: code != 0 || result.Killed || (stage != "" && stdout == ""),
 	}, nil
 }
 
@@ -464,24 +463,9 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func agyFinalResult(stdoutText, stderr string, code int) (string, string, int) {
-	var output map[string]any
-	failed := false
-	for _, line := range strings.Split(stdoutText, "\n") {
-		if !strings.HasPrefix(line, "{") {
-			continue
-		}
-		var event map[string]any
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			failed = true
-			break
-		}
-		if event["event"] == "result" {
-			output, _ = event["result"].(map[string]any)
-		}
-	}
-	response, isString := output["response"].(string)
-	if !failed && output["status"] == "SUCCESS" && isString && strings.TrimSpace(response) != "" {
+func agyFinalResult(col *agyCollector, stderr string, code int) (string, string, int) {
+	response, isString := col.final["response"].(string)
+	if !col.malformed && col.final["status"] == "SUCCESS" && isString && strings.TrimSpace(response) != "" {
 		return strings.TrimSpace(response), stderr, code
 	}
 	if stderr == "" {

@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -52,10 +51,12 @@ func RunImplementer(ctx context.Context, runner Runner, cfg Config, agentDir, mo
 }
 
 func runAntigravityImplementer(ctx context.Context, runner Runner, model, prompt, cwd string, feed *Feed) (ImplementResult, error) {
-	parse := NewAgyParser()
+	col := &agyCollector{}
 	var onLine func(string)
 	if feed != nil {
-		onLine = JSONLines(parse.Parse, feed)
+		onLine = teeLines(col.line, JSONLines(NewAgyParser().Parse, feed))
+	} else {
+		onLine = col.line
 	}
 	args := []string{
 		"--model", model[strings.Index(model, "/")+1:],
@@ -68,31 +69,14 @@ func runAntigravityImplementer(ctx context.Context, runner Runner, model, prompt
 	if err != nil {
 		return ImplementResult{}, err
 	}
-	edits := 0
-	var final map[string]any
-	for _, line := range strings.Split(result.Stdout, "\n") {
-		if !strings.HasPrefix(line, "{") {
-			continue
-		}
-		var event map[string]any
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			continue
-		}
-		if event["event"] == "result" {
-			final, _ = event["result"].(map[string]any)
-		}
-		step, _ := event["step_update"].(map[string]any)
-		if step != nil && step["step_type"] == "tool" && step["state"] == "DONE" && implementerEditRe.MatchString(str(step["tool_name"])) {
-			edits++
-		}
-	}
-	text := strings.TrimSpace(str(final["response"]))
-	ok := !result.Killed && result.Code == 0 && final != nil && final["status"] == "SUCCESS" && text != ""
-	out := ImplementResult{OK: ok, Killed: result.Killed, Edits: edits, Text: text}
+	col.fromStdout(result.Stdout)
+	text := strings.TrimSpace(str(col.final["response"]))
+	ok := !result.Killed && result.Code == 0 && col.final != nil && col.final["status"] == "SUCCESS" && text != ""
+	out := ImplementResult{OK: ok, Killed: result.Killed, Edits: col.edits, Text: text}
 	if ok {
 		return out, nil
 	}
-	out.Error = str(final["short_error"])
+	out.Error = str(col.final["short_error"])
 	if out.Error == "" {
 		out.Error = tailRunes(strings.TrimSpace(result.Stderr), errorTailRunes)
 	}
@@ -122,38 +106,22 @@ func runPiImplementer(ctx context.Context, runner Runner, cfg Config, agentDir, 
 		"--tools", ImplementerTools, "--model", model, "--thinking", "medium",
 		"--mode", "json", "--print", prompt,
 	)
+	col := newPiCollector(nil)
 	var onLine func(string)
 	if feed != nil {
-		onLine = JSONLines(PiEventLines, feed)
+		onLine = teeLines(col.line, JSONLines(PiEventLines, feed))
+	} else {
+		onLine = col.line
 	}
 	result, err := runner.Run(ctx, cfg.piBinary(), args, RunOpts{Cwd: cwd, Timeout: implementerPiTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
 	if err != nil {
 		return ImplementResult{}, err
 	}
-	var message map[string]any
-	edits := 0
-	for _, line := range strings.Split(result.Stdout, "\n") {
-		if !strings.HasPrefix(line, "{") {
-			continue
-		}
-		var event map[string]any
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			continue
-		}
-		if event["type"] == "message_end" {
-			if candidate, ok := event["message"].(map[string]any); ok && candidate["role"] == "assistant" {
-				message = candidate
-			}
-		}
-		isError, _ := event["isError"].(bool)
-		toolName := str(event["toolName"])
-		if event["type"] == "tool_execution_end" && !isError && (toolName == "edit" || toolName == "write") {
-			edits++
-		}
-	}
+	col.fromStdout(result.Stdout)
+	message := col.message
 	text := strings.TrimSpace(strings.Join(textBlocks(message["content"]), "\n"))
 	ok := !result.Killed && result.Code == 0 && message != nil && message["stopReason"] == "stop" && text != ""
-	out := ImplementResult{OK: ok, Killed: result.Killed, Edits: edits, Text: text}
+	out := ImplementResult{OK: ok, Killed: result.Killed, Edits: col.edits, Text: text}
 	if ok {
 		return out, nil
 	}

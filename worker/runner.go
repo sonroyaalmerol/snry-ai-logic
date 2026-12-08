@@ -135,11 +135,22 @@ type streamState struct {
 func (s *streamState) accept(chunk []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.maxBuffer > 0 && len(s.stdout)+len(chunk) > s.maxBuffer {
-		s.truncated = true
+	s.stdout = append(s.stdout, chunk...)
+	if s.maxBuffer <= 0 || len(s.stdout) <= s.maxBuffer {
 		return
 	}
-	s.stdout = append(s.stdout, chunk...)
+	s.truncated = true
+	s.stdout = s.stdout[len(s.stdout)-s.maxBuffer:]
+	if idx := bytes.IndexByte(s.stdout, '\n'); idx >= 0 {
+		s.stdout = s.stdout[idx+1:]
+	} else {
+		for len(s.stdout) > 0 && !utf8.RuneStart(s.stdout[0]) {
+			s.stdout = s.stdout[1:]
+		}
+	}
+	if cap(s.stdout) > 2*s.maxBuffer {
+		s.stdout = append([]byte(nil), s.stdout...)
+	}
 }
 
 func (s *streamState) acceptErr(chunk []byte) {

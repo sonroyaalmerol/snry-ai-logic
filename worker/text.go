@@ -89,7 +89,6 @@ const (
 	WorkerAntigravity      = "Antigravity"
 	LabelScout             = "Scout"
 	LabelReviewer          = "Reviewer"
-	ExceededOutputFmt      = "%s exceeded its output limit. Narrow the task."
 	CancelledFmt           = "%s was cancelled."
 	TimedOutFmt            = "%s timed out."
 	ExitedWithCodeFmt      = "%s exited with code %d."

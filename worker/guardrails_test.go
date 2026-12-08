@@ -184,6 +184,21 @@ func TestGuardrails_ExecStream(t *testing.T) {
 		t.Fatalf("truncated = %+v", truncated)
 	}
 
+	tail = nil
+	overflow, err := runner.Run(ctx, "sh", []string{"-c", "head -c 20000 /dev/zero | tr '\\0' 'a'; echo; echo final"}, worker.RunOpts{Cwd: t.TempDir(), Timeout: 5 * time.Second, MaxBuffer: 1024}, func(line string) {
+		tail = append(tail, line)
+	})
+	must(t, err)
+	if !overflow.Truncated || len(overflow.Stdout) > 1024 || overflow.Stdout != "final\n" {
+		t.Fatalf("overflow = %+v", overflow)
+	}
+	if len(tail) != 2 {
+		t.Fatalf("lines = %d, want 2", len(tail))
+	}
+	if tail[0] != strings.Repeat("a", 20000) || tail[1] != "final" {
+		t.Fatalf("lines = %d bytes then %q", len(tail[0]), tail[1])
+	}
+
 	missing, err := runner.Run(ctx, "snry-missing-binary-xyz", nil, worker.RunOpts{Cwd: t.TempDir(), Timeout: time.Second}, nil)
 	must(t, err)
 	if missing.Code != 1 || missing.Stderr == "" {
@@ -583,11 +598,11 @@ func TestAgyWorkerTruncatedAndKilled(t *testing.T) {
 	ctx := context.Background()
 	e.set(func() {
 		e.geminiRemaining = 0.5
-		e.agyFailure = &worker.Result{Code: 0, Stdout: "partial", Stderr: "err-text", Truncated: true}
+		e.agyFailure = &worker.Result{Code: 0, Stdout: `{"event":"result","result":{"status":"SUCCESS","response":"done"}}`, Stderr: "err-text", Truncated: true}
 	})
 	truncated, err := e.agy.Execute(ctx, standaloneParams(), nil)
 	must(t, err)
-	if !truncated.IsError || truncated.Text != "Antigravity exceeded its output limit. Narrow the task.\npartial\nActivity log: "+strings.TrimSpace(strings.SplitN(truncated.Text, "\nActivity log: ", 2)[1]) {
+	if truncated.IsError || !strings.HasPrefix(truncated.Text, "done\nActivity log: ") || truncated.Details["truncated"] != true {
 		t.Fatalf("truncated = %+v", truncated)
 	}
 	e.set(func() { e.agyFailure = &worker.Result{Code: 1, Killed: true, Stderr: "x"} })

@@ -2,7 +2,6 @@ package worker
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -285,54 +284,28 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, agentDir, model, t
 		"--system-prompt", ScoutSystemPrompt,
 		"--mode", "json", "--print", task,
 	)
+	col := newPiCollector(nil)
+	if diff != "" {
+		col.evidence = DiffCitations(diff)
+	}
 	var onLine func(string)
 	if feed != nil {
-		onLine = JSONLines(PiEventLines, feed)
+		onLine = teeLines(col.line, JSONLines(PiEventLines, feed))
+	} else {
+		onLine = col.line
 	}
 	result, err := runner.Run(ctx, cfg.piBinary(), args, RunOpts{Cwd: strings.TrimSpace(git.Stdout), Timeout: scoutTimeout, Idle: scoutIdle, MaxBuffer: scoutMaxBuffer}, onLine)
 	if err != nil {
 		return Result{}, err
 	}
-	if result.Killed || result.Truncated {
+	if result.Killed {
 		result.Stdout = ""
 		result.Stderr = ""
 		return result, nil
 	}
-	var message map[string]any
-	evidence := map[string]bool{}
-	if diff != "" {
-		evidence = DiffCitations(diff)
-	}
-	for line := range strings.SplitSeq(result.Stdout, "\n") {
-		if !strings.HasPrefix(line, "{") {
-			continue
-		}
-		var event map[string]any
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			continue
-		}
-		if event["type"] == "message_end" {
-			if candidate, ok := event["message"].(map[string]any); ok && candidate["role"] == "assistant" {
-				message = candidate
-			}
-		}
-		isError, _ := event["isError"].(bool)
-		toolName := str(event["toolName"])
-		if event["type"] == "tool_execution_end" && !isError && (toolName == "scout_search" || toolName == "scout_read") {
-			toolResult, _ := event["result"].(map[string]any)
-			blocks, _ := toolResult["content"].([]any)
-			for _, raw := range blocks {
-				block, _ := raw.(map[string]any)
-				if block["type"] != "text" {
-					continue
-				}
-				text, _ := block["text"].(string)
-				for _, groups := range evidenceRe.FindAllStringSubmatch(text, -1) {
-					evidence[groups[1]] = true
-				}
-			}
-		}
-	}
+	col.fromStdout(result.Stdout)
+	message := col.message
+	evidence := col.evidence
 	valid := result.Code == 0 && message != nil && message["stopReason"] == "stop"
 	if valid {
 		result.Stdout = VerifyCitations(strings.Join(textBlocks(message["content"]), "\n"), evidence)
