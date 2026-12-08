@@ -12,34 +12,6 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
-func TestLikelyFollowupPrefiltersAnaphoraAndAcks(t *testing.T) {
-	followups := []string{
-		"yes", "continue", "fix it", "why?", "ok go on", "Please proceed with step two",
-		"that plan", "the plan from earlier", "it", "this one, but with retries",
-		"Thanks, that is clear", "lgtm, ship it", "Now continue with the second step",
-		"what we discussed", "our chosen design", "And then retry the same step",
-	}
-	for _, text := range followups {
-		if !LikelyFollowup(text) {
-			t.Errorf("LikelyFollowup(%q) = false, want true", text)
-		}
-	}
-	clear := []string{
-		"Refactor the scheduler to inject a clock and add deterministic tests.",
-		"Investigate why the scheduler drops tasks and fix the retry loop across packages",
-		"Design a plugin system for the loader and write the design doc",
-		"Implement the retry policy we agreed on for the quota prober",
-		"The scheduler drops tasks whenever the queue is full; find the cause",
-		"that scheduler keeps dropping tasks, so trace the queue code and fix it for good",
-		"those tests failed again after the last change, so rewrite the flaky ones",
-	}
-	for _, text := range clear {
-		if LikelyFollowup(text) {
-			t.Errorf("LikelyFollowup(%q) = true, want false", text)
-		}
-	}
-}
-
 func TestDecideStageFollowsThePolicyTable(t *testing.T) {
 	th := modelconfig.DefaultPrimaryRouter().Thresholds()
 	plan := workflow.StagePlan

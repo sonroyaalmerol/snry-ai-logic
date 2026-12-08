@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strings"
 	"time"
 
@@ -17,16 +16,14 @@ import (
 )
 
 const (
-	verdictMaxTokens    = 30
-	verdictKeyPrefix    = "v\x00"
-	shortPromptWords    = 4
-	anaphoraPromptWords = 12
-	codeResearch        = "r"
-	codeDesign          = "d"
-	codePlan            = "p"
-	codeExecute         = "e"
-	codeNone            = "n"
-	verdictFollowup     = 1.0
+	verdictMaxTokens = 30
+	verdictKeyPrefix = "v\x00"
+	codeResearch     = "r"
+	codeDesign       = "d"
+	codePlan         = "p"
+	codeExecute      = "e"
+	codeNone         = "n"
+	verdictFollowup  = 1.0
 )
 
 const VerdictSystemPrompt = `You route one message from a user to a coding agent that works in stages. Judge the message alone, without history.
@@ -74,18 +71,6 @@ var verdictAliases = map[string]string{
 	"none":     codeNone,
 }
 
-var followupWords = map[string]bool{
-	"yes": true, "yeah": true, "yep": true, "sure": true, "ok": true, "okay": true,
-	"continue": true, "proceed": true, "retry": true, "go": true, "thanks": true, "thank": true,
-	"lgtm": true, "why": true, "what": true, "which": true, "when": true, "where": true, "who": true, "how": true,
-}
-
-var anaphoraWords = map[string]bool{"it": true, "this": true, "that": true, "those": true, "them": true}
-
-var fillerWords = map[string]bool{"please": true, "now": true, "also": true, "and": true, "then": true, "well": true, "so": true, "but": true}
-
-var wordRe = regexp.MustCompile(`[a-z0-9']+`)
-
 type Verdict struct {
 	F  float64
 	S  string
@@ -104,24 +89,6 @@ const (
 type Action struct {
 	Kind  ActionKind
 	Stage int
-}
-
-func LikelyFollowup(text string) bool {
-	words := wordRe.FindAllString(strings.ToLower(text), -1)
-	if len(words) <= shortPromptWords || workflow.IsVague(text) {
-		return true
-	}
-	first := words[0]
-	for _, word := range words {
-		if !fillerWords[word] {
-			first = word
-			break
-		}
-	}
-	if followupWords[first] {
-		return true
-	}
-	return anaphoraWords[words[0]] && len(words) <= anaphoraPromptWords
 }
 
 func DecideStage(th modelconfig.Thresholds, v Verdict, live bool, cur int) Action {

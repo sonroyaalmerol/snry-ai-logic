@@ -317,16 +317,12 @@ func TestRouter_SkipsTheDeciderWhenItCannotAct(t *testing.T) {
 				return verdictReply(body)(nil, req)
 			}
 		}
-		return ports.CompleteResponse{}, fmt.Errorf("unexpected prompt %q", req.Messages[0].Content)
+		return verdictReply(`{"f":0.95,"s":"n","sp":0.5}`)(nil, req)
 	})
 	id := e.startResearch(startPrompt)
 	e.advanceTo(workflow.StagePlan)
 	long := strings.Repeat("word ", workflow.HandoffBytes/5+1)
 	for _, ev := range []engine.InputEvent{
-		{Text: "yes", Source: "interactive"},
-		{Text: "continue", Source: "interactive"},
-		{Text: "fix it", Source: "interactive"},
-		{Text: "why?", Source: "interactive"},
 		{Text: "Apply approach B: change the retry delay", Source: "extension"},
 		{Text: "/mwp-pause", Source: "interactive"},
 		{Text: "Apply approach B: change the retry delay", Source: "interactive", HasImages: true},
@@ -340,19 +336,54 @@ func TestRouter_SkipsTheDeciderWhenItCannotAct(t *testing.T) {
 	if d.calls != 0 {
 		t.Fatalf("ineligible input must never reach the decider: %d calls", d.calls)
 	}
+	short := []string{"yes", "continue", "fix it", "why?"}
+	for _, prompt := range short {
+		e.passthrough(engine.InputEvent{Text: prompt, Source: "interactive"})
+	}
+	if d.calls != len(short) {
+		t.Fatalf("short prompts must reach the decider: %d calls, want %d", d.calls, len(short))
+	}
+	for i, prompt := range short {
+		if got := d.requests[i].Messages[0].Content; got != prompt {
+			t.Fatalf("decider request %d = %q, want %q", i, got, prompt)
+		}
+	}
+	if st := e.readState(id); st.Jump != nil || st.Stage != workflow.StagePlan {
+		t.Fatalf("a follow-up verdict must leave the stage alone: %+v", st)
+	}
 	for _, prompt := range []string{"The sp 0.8 verdict is below the stage threshold", "The f 0.6 verdict reads as a follow-up", "A question about the plan: what is sp?", "Stay on the same stage for sp"} {
 		e.passthrough(engine.InputEvent{Text: prompt, Source: "interactive"})
 	}
-	if d.calls != 4 {
-		t.Fatalf("decider calls = %d, want 4", d.calls)
+	if d.calls != 8 {
+		t.Fatalf("decider calls = %d, want 8", d.calls)
 	}
 	if st := e.readState(id); st.Jump != nil || st.Stage != workflow.StagePlan {
 		t.Fatalf("state = %+v, want Plan without a jump", st)
 	}
 	e.execute("mwp_control", `{"action":"stop"}`)
 	e.passthrough(engine.InputEvent{Text: "Apply approach E: change the retry delay and update the scheduler tests", Source: "interactive"})
-	if d.calls != 4 {
+	if d.calls != 8 {
 		t.Fatalf("a closed stage marker must pass through without the decider: %d calls", d.calls)
+	}
+	e.expectNoSetModel()
+}
+
+func TestRouter_EveryInteractivePromptReachesTheDecider(t *testing.T) {
+	e := newEnv(t)
+	d := e.routed(nil, verdictReply(`{"f":0.95,"s":"n","sp":0.5}`))
+	e.engine.OnSessionStart(e.ctx)
+	prompts := []string{"ok", "sure", "go on", "what is this?", "Explain how the scheduler tracks the retry budget across the shared providers"}
+	for i, prompt := range prompts {
+		e.passthrough(engine.InputEvent{Text: prompt, Source: "interactive"})
+		if d.calls != i+1 {
+			t.Fatalf("after %q decider calls = %d, want %d", prompt, d.calls, i+1)
+		}
+		if got := d.requests[i].Messages[0].Content; got != prompt {
+			t.Fatalf("decider request %d = %q, want %q", i, got, prompt)
+		}
+	}
+	if len(e.fake.Notifies) != 0 || len(e.runIDs()) != 0 {
+		t.Fatalf("follow-up verdicts must not act: notifies %+v runs %v", e.fake.Notifies, e.runIDs())
 	}
 	e.expectNoSetModel()
 }
@@ -368,12 +399,17 @@ func TestRouter_ClassifyDeciderJumpsWithoutSetModel(t *testing.T) {
 	e.fake.ClassifyFn = func(_ context.Context, req ports.ClassifyRequest) (ports.ClassifyResult, error) {
 		calls++
 		last = req
+		prompt := req.State["prompt"].(string)
 		stage := "research"
-		if strings.Contains(req.State["prompt"].(string), "approach E") {
+		if strings.Contains(prompt, "approach E") {
 			stage = "execute"
 		}
+		followup := 0.05
+		if prompt == "yes" {
+			followup = 0.95
+		}
 		return ports.ClassifyResult{StopReason: "stop", Answers: map[string]ports.ClassifierAnswer{
-			"followup": {Type: "bool", Probability: 0.05},
+			"followup": {Type: "bool", Probability: followup},
 			"stage":    {Type: "choice", Choice: stage, Probabilities: map[string]float64{stage: 0.95}, Confidence: 0.9},
 		}}, nil
 	}
@@ -399,8 +435,11 @@ func TestRouter_ClassifyDeciderJumpsWithoutSetModel(t *testing.T) {
 		t.Fatalf("state = %+v, want a pending jump to Execute", st)
 	}
 	e.passthrough(engine.InputEvent{Text: "yes", Source: "interactive"})
-	if calls != 1 {
-		t.Fatalf("follow-ups must skip the decider: %d calls", calls)
+	if calls != 2 {
+		t.Fatalf("a short reply must still reach the decider: %d calls", calls)
+	}
+	if st := e.readState(id); st.Jump == nil || *st.Jump != workflow.StageExecute {
+		t.Fatalf("a follow-up verdict must keep the pending jump: %+v", st)
 	}
 	e.fake.ClassifyFn = func(context.Context, ports.ClassifyRequest) (ports.ClassifyResult, error) {
 		return ports.ClassifyResult{StopReason: "error", ErrorMessage: "429"}, nil

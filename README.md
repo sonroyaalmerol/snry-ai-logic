@@ -90,6 +90,10 @@ Routing example:
 ```
 
 `deciderMode` is `complete` (default, a chat model) or `classify` (a decision model).
+When `router.primary.enabled` is true, the decider checks every interactive prompt. It
+skips only slash commands, extension messages, prompts with images, prompts over 16 KiB,
+prompts sent while the agent is busy or a workflow start is queued, and prompts in a
+stopped workflow session. A repeated prompt reuses its cached verdict.
 Update the router's LiveBench data with:
 
 ```bash

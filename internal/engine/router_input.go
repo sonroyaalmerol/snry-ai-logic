@@ -16,7 +16,7 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 		return InputResult{}, false
 	}
 	sess := e.host.Session()
-	if !routerEligible(ev, sess, e.hasQueued()) || router.LikelyFollowup(ev.Text) {
+	if !routerEligible(ev, sess, e.hasQueued()) {
 		return InputResult{}, false
 	}
 	marker, live := e.liveMarker()
