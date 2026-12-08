@@ -60,7 +60,9 @@ type env struct {
 	onAgy           context.CancelFunc
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { t.Helper(); return newEnvWithModels(t, testPrefs()) }
+
+func newEnvWithModels(t *testing.T, models modelconfig.Config) *env {
 	t.Helper()
 	agentDir := t.TempDir()
 	copyContracts(t, agentDir)
@@ -92,7 +94,7 @@ func newEnv(t *testing.T) *env {
 	}
 	e.runner = &workertest.Runner{}
 	e.runner.Handler = e.route
-	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: agentDir, Endpoints: e.endpoints, Models: testPrefs()})
+	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: agentDir, Endpoints: e.endpoints, Models: models})
 	return e
 }
 

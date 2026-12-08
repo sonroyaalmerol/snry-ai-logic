@@ -8,6 +8,7 @@ import (
 const (
 	StatusKey = "mwp"
 
+	ErrOutcomeInvalid        = "outcome must be exactly one of: advance, done, blocked"
 	ErrExecuteNeedsImplement = "Execute changes go through implement_worker. Delegate the plan to it, then review and verify the result yourself. If no implementation model is available, use outcome blocked."
 	ErrResearchNeedsDiscover = "Run agy_worker discovery for this run before saving the Research handoff."
 	ErrMidStageCannotEnd     = "Design and Plan cannot end the run. Use outcome advance, or blocked with the evidence for a recovery pass."

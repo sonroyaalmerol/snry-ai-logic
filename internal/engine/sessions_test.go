@@ -76,7 +76,7 @@ func TestGuardrails_MWPStart(t *testing.T) {
 	e.expectStatus("MWP " + id + ": Research")
 	e.expectActive("read", "agy_worker", "mwp_handoff", "mwp_control")
 	kickoff := fmt.Sprintf("MWP Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(root, "task.md"), workflow.KickoffTail)
-	e.expectMessage(kickoff, false)
+	e.expectMessage(kickoff+" "+strings.Join(testPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " "), false)
 	started := e.fake.CustomEntries(workflow.StageStartedType)
 	if len(started) != 1 || string(started[0]) != fmt.Sprintf(`{"id":%q,"stage":0}`, id) {
 		t.Fatalf("mwp-stage-started entries = %s", started)
@@ -90,6 +90,7 @@ func TestGuardrails_MWPStart(t *testing.T) {
 
 func TestGuardrails_MWPStartEntryStageAndUsage(t *testing.T) {
 	e := newEnv(t)
+	e.fake.SetCurrentModel(&ports.Current{Provider: "anthropic", ID: "claude"})
 	must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
 	e.expectNotify("warning", "Usage: /mwp <task> (up to 16 KiB)")
 	must(t, e.engine.RunCommand(e.ctx, "mwp", strings.Repeat("a", workflow.HandoffBytes+1)))
@@ -680,6 +681,7 @@ func TestGuardrails_AutoStartViaInput(t *testing.T) {
 
 func TestGuardrails_NudgesCapAtTwo(t *testing.T) {
 	e := newEnv(t)
+	e.fake.SetCurrentModel(&ports.Current{Provider: "fake", ID: "echo"})
 	id := e.startResearch(startPrompt)
 	base := len(e.messages())
 	count := func() int { return len(e.messages()) - base }
@@ -755,7 +757,7 @@ func TestGuardrails_MWPBeginInherit(t *testing.T) {
 	if got := e.lastMarkerEntry(); got != fmt.Sprintf(`{"id":%q,"stage":0,"primary":{"provider":"zai","id":"glm-5.4","thinking":"high"}}`, id) {
 		t.Fatalf("stage marker entry = %s", got)
 	}
-	e.expectMessage(fmt.Sprintf("MWP Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(e.store.RunDir(id), "task.md"), workflow.KickoffTail), false)
+	e.expectMessage(fmt.Sprintf("MWP Research (%s). Read this stage contract: %s. Task: %s. %s", id, e.store.ContractPath(0), filepath.Join(e.store.RunDir(id), "task.md"), workflow.KickoffTail+" "+strings.Join(testPrefs().PresetFor("zai", "glm-5.4").KickoffExtra, " ")), false)
 
 	must(t, e.engine.RunCommand(e.ctx, "mwp-begin", "--inherit"))
 	if len(e.fake.SetModels) != 1 {

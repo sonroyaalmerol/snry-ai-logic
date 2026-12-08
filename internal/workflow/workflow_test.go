@@ -6,8 +6,35 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 )
+
+func TestPresetBehavior(t *testing.T) {
+	for _, tc := range []struct {
+		s       string
+		lenient bool
+		want    Outcome
+	}{{"advance", false, OutcomeAdvance}, {"Blocked", false, ""}, {"bogus", false, ""}, {" Blocked ", true, OutcomeBlocked}, {`"done"`, true, OutcomeDone}, {"`advance`", true, OutcomeAdvance}, {"bogus", true, ""}} {
+		got, ok := ParseOutcome(tc.s, tc.lenient)
+		if got != tc.want || ok != (tc.want != "") {
+			t.Errorf("%+v: %q %t", tc, got, ok)
+		}
+	}
+	if NormalizeEnum(" ' DESIGN ' ", true) != "design" || NormalizeEnum(" ' DESIGN ' ", false) != " ' DESIGN ' " {
+		t.Fatal("stage normalization")
+	}
+	const task = "harden the auth middleware against replay"
+	if ShouldStartWorkflowWith(task, nil) || !ShouldStartWorkflowWith(task, []string{"harden"}) {
+		t.Fatal("extra verb selection")
+	}
+	p := modelconfig.Config{}.PresetFor("", "")
+	for i, s := range Stages {
+		if p.NudgeText(s.Label) != NudgeText(i) {
+			t.Fatal(s)
+		}
+	}
+}
 
 func strPtr(s string) *string {
 	return &s

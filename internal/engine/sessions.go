@@ -10,10 +10,27 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
+
+func (e *Engine) presetFor(cur *ports.Current) modelconfig.Preset {
+	if cur == nil {
+		return e.cfg.Models.PresetFor("", "")
+	}
+	return e.cfg.Models.PresetFor(cur.Provider, cur.ID)
+}
+
+func (e *Engine) currentPreset() modelconfig.Preset { return e.presetFor(e.host.Models().Current()) }
+
+func (e *Engine) stagePreset(marker ports.Marker) modelconfig.Preset {
+	if marker.Primary != nil {
+		return e.presetFor(marker.Primary)
+	}
+	return e.currentPreset()
+}
 
 func (e *Engine) OnSessionStart(ctx context.Context) {
 	e.resetRuntimeState()
@@ -140,7 +157,7 @@ func (e *Engine) onInputSessions(ctx context.Context, ev InputEvent) InputResult
 	if _, ok := workflow.StageMarker(sess); ok {
 		return InputResult{}
 	}
-	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !sess.IsIdle() || len(ev.Text) > workflow.HandoffBytes || !workflow.ShouldStartWorkflow(ev.Text) {
+	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !sess.IsIdle() || len(ev.Text) > workflow.HandoffBytes || !workflow.ShouldStartWorkflowWith(ev.Text, e.currentPreset().IntentVerbs) {
 		return InputResult{}
 	}
 	if !e.inGit(ctx, sess.Cwd()) {
@@ -191,11 +208,12 @@ func (e *Engine) onSettledSessions(ctx context.Context, aborted bool) {
 	case StopReasonError, StopReasonAborted:
 		return
 	}
-	if e.bumpNudge(session) > workflow.MaxNudges {
+	preset := e.stagePreset(marker)
+	if e.bumpNudge(session) > preset.Nudges() {
 		ui.Notify(ports.LevelWarning, workflow.EndedWithoutHandoffText(marker.Stage))
 		return
 	}
-	sess.SendUserMessage(workflow.NudgeText(marker.Stage), ports.SendOpts{})
+	sess.SendUserMessage(preset.NudgeText(workflow.Stages[marker.Stage].Label), ports.SendOpts{})
 }
 
 func (e *Engine) liveMarker() (ports.Marker, bool) {
@@ -416,12 +434,13 @@ func (e *Engine) cmdMWPBegin(ctx context.Context, args string) error {
 				models.SetThinking(primary.Thinking)
 			}
 		}
-		if models.Current() == nil {
+		current := models.Current()
+		if current == nil {
 			ui.Notify(ports.LevelWarning, workflow.NotifyNoPrimaryModel)
 			return nil
 		}
 		sess.AppendEntry(workflow.StageStartedType, map[string]any{"id": marker.ID, "stage": marker.Stage})
-		kickoff, err := e.store.Kickoff(marker.ID, marker.Stage)
+		kickoff, err := e.store.Kickoff(marker.ID, marker.Stage, e.presetFor(current).KickoffExtra)
 		if err != nil {
 			return err
 		}
@@ -625,7 +644,7 @@ func (e *Engine) mwpStart(ctx context.Context, raw json.RawMessage) (ToolResult,
 	}
 	entry := 0
 	if p.Stage != nil && *p.Stage != "" {
-		idx, ok := workflow.StageIndex(*p.Stage)
+		idx, ok := workflow.StageIndex(workflow.NormalizeEnum(*p.Stage, e.currentPreset().LenientArgs))
 		if !ok {
 			return ToolResult{}, fmt.Errorf(ErrInvalidStageFmt, *p.Stage)
 		}
@@ -666,7 +685,8 @@ func (e *Engine) mwpControl(raw json.RawMessage) (ToolResult, error) {
 	reply := func(text string, terminate bool) (ToolResult, error) {
 		return ToolResult{Text: text, Terminate: terminate}, nil
 	}
-	switch p.Action {
+	lenient := e.stagePreset(marker).LenientArgs
+	switch workflow.NormalizeEnum(p.Action, lenient) {
 	case "pause":
 		if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Paused = true }); err != nil {
 			return ToolResult{}, err
@@ -692,7 +712,7 @@ func (e *Engine) mwpControl(raw json.RawMessage) (ToolResult, error) {
 	if p.Stage == nil || *p.Stage == "" {
 		return ToolResult{}, errors.New(workflow.ErrJumpNeedsTarget)
 	}
-	target, ok := workflow.StageIndex(*p.Stage)
+	target, ok := workflow.StageIndex(workflow.NormalizeEnum(*p.Stage, lenient))
 	if !ok {
 		return ToolResult{}, fmt.Errorf(ErrInvalidStageFmt, *p.Stage)
 	}
@@ -732,8 +752,8 @@ func writeSeed(path, brief string) error {
 }
 
 type handoffParams struct {
-	Markdown string           `json:"markdown"`
-	Outcome  workflow.Outcome `json:"outcome"`
+	Markdown string `json:"markdown"`
+	Outcome  string `json:"outcome"`
 }
 
 func (e *Engine) mwpHandoff(raw json.RawMessage) (ToolResult, error) {
@@ -749,18 +769,22 @@ func (e *Engine) mwpHandoff(raw json.RawMessage) (ToolResult, error) {
 	if _, err := e.store.AssertActive(marker, sess.SessionID()); err != nil {
 		return ToolResult{}, err
 	}
+	outcome, ok := workflow.ParseOutcome(p.Outcome, e.stagePreset(marker).LenientArgs)
+	if !ok {
+		return ToolResult{}, errors.New(workflow.ErrOutcomeInvalid)
+	}
 	discover := e.store.HasWorkerReceipt(sess, marker.ID, "discover")
 	implement := e.store.HasWorkerReceipt(sess, marker.ID, "implement")
-	if problem := workflow.HandoffProblem(marker.Stage, p.Outcome, discover, implement); problem != "" {
+	if problem := workflow.HandoffProblem(marker.Stage, outcome, discover, implement); problem != "" {
 		return ToolResult{}, errors.New(problem)
 	}
 	path, err := e.store.SaveHandoff(marker.ID, marker.Stage, p.Markdown)
 	if err != nil {
 		return ToolResult{}, err
 	}
-	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = p.Outcome }); err != nil {
+	if _, err := e.store.UpdateState(marker.ID, func(st *workflow.State) { st.Outcome = outcome }); err != nil {
 		return ToolResult{}, err
 	}
 	e.setHandoffReady(sess.SessionID())
-	return ToolResult{Text: fmt.Sprintf(ReplyHandoffSavedFmt, path, p.Outcome), Terminate: true}, nil
+	return ToolResult{Text: fmt.Sprintf(ReplyHandoffSavedFmt, path, outcome), Terminate: true}, nil
 }

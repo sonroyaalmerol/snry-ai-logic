@@ -12,12 +12,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	snrymwp "github.com/sonroyaalmerol/snry-ai-logic"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/agyhost"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/engine"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/mcp"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
@@ -142,7 +144,7 @@ func (f *fixture) kickoff(id string, stage int) string {
 		filepath.Join(f.stateDir, "workflows", "mwp", "stages", paths[stage]),
 		filepath.Join(f.store.RunDir(id), "task.md"),
 		prior,
-		workflow.KickoffTail,
+		workflow.KickoffTail+" "+strings.Join(modelconfig.Config{}.PresetFor("antigravity", "gemini").KickoffExtra, " "),
 	)
 }
 

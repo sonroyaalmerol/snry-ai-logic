@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-func (s Store) Kickoff(id string, stage int) (string, error) {
+func (s Store) Kickoff(id string, stage int, extra []string) (string, error) {
 	if !ValidStage(stage) {
 		return "", fmt.Errorf("invalid stage %d", stage)
 	}
@@ -52,5 +52,10 @@ func (s Store) Kickoff(id string, stage int) (string, error) {
 		parts = append(parts, fmt.Sprintf(KickoffOverridesFmt, overrides[0]))
 	}
 	parts = append(parts, KickoffTail)
+	for _, line := range extra {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
 	return strings.Join(parts, " "), nil
 }

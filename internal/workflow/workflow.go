@@ -50,6 +50,25 @@ const (
 	OutcomeBlocked Outcome = "blocked"
 )
 
+func NormalizeEnum(s string, lenient bool) string {
+	if !lenient {
+		return s
+	}
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && strings.ContainsRune("\"'`", rune(s[0])) && s[0] == s[len(s)-1] {
+		s = strings.TrimSpace(s[1 : len(s)-1])
+	}
+	return strings.ToLower(s)
+}
+
+func ParseOutcome(s string, lenient bool) (Outcome, bool) {
+	switch outcome := Outcome(NormalizeEnum(s, lenient)); outcome {
+	case OutcomeAdvance, OutcomeDone, OutcomeBlocked:
+		return outcome, true
+	}
+	return "", false
+}
+
 type TransitionKind string
 
 const (

@@ -22,12 +22,16 @@ func TestGuardrails_Kickoff(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	plain, err := store.Kickoff(id, 2)
+	plain, err := store.Kickoff(id, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(plain, "previous handoff: "+filepath.Join(kickRun, "02_design", "output", "design.md")) {
 		t.Fatalf("missing previous handoff in kickoff: %q", plain)
+	}
+	extra, err := store.Kickoff(id, 2, []string{" first ", "  ", "second"})
+	if err != nil || extra != plain+" first second" {
+		t.Fatal(extra, err)
 	}
 	if !strings.Contains(plain, "never wait for the operator") {
 		t.Fatalf("missing autonomous tail in kickoff: %q", plain)
@@ -50,7 +54,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if _, err := store.WriteNote(id, "overrides.md", "- prefer X\n"); err != nil {
 		t.Fatal(err)
 	}
-	recovering, err := store.Kickoff(id, 0)
+	recovering, err := store.Kickoff(id, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +74,7 @@ func TestGuardrails_Kickoff(t *testing.T) {
 	if _, err := store.WriteNote(id, "prior.md", "audit\n"); err != nil {
 		t.Fatal(err)
 	}
-	withPrior, err := store.Kickoff(id, 0)
+	withPrior, err := store.Kickoff(id, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
