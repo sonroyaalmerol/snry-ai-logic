@@ -28,3 +28,8 @@ checksum:
 
 changelog:
   sort: asc
+
+release:
+  github:
+    owner: sonroyaalmerol
+    name: snry-ai-logic
