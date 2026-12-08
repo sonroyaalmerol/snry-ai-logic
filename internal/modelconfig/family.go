@@ -50,6 +50,12 @@ var families = []struct {
 	re     *regexp.Regexp
 }{
 	{"gpt-oss", true, regexp.MustCompile(`gpt-oss`)},
+	{"qwen", false, regexp.MustCompile(`^qwen([\d.]*-max|-(plus|turbo))`)},
+	{"longcat", true, regexp.MustCompile(`longcat`)},
+	{"step", true, regexp.MustCompile(`step-\d|stepfun`)},
+	{"hunyuan", true, regexp.MustCompile(`hunyuan`)},
+	{"muse", true, regexp.MustCompile(`^muse.*-open$`)},
+	{"muse", false, regexp.MustCompile(`muse-spark|^muse-`)},
 	{"qwen", true, regexp.MustCompile(`qwen|qwq`)},
 	{"kimi", true, regexp.MustCompile(`kimi|moonshot`)},
 	{"glm", true, regexp.MustCompile(`glm|chatglm|zhipu`)},
@@ -57,7 +63,7 @@ var families = []struct {
 	{"minimax", true, regexp.MustCompile(`minimax|abab`)},
 	{"mimo", true, regexp.MustCompile(`mimo`)},
 	{"llama", true, regexp.MustCompile(`llama`)},
-	{"mistral", true, regexp.MustCompile(`mixtral|mistral-(small|nemo|7b)|ministral|devstral|magistral-small`)},
+	{"mistral", true, regexp.MustCompile(`mixtral|mistral-(small|nemo|7b|large-4\b)|ministral|devstral|magistral-small`)},
 	{"gemma", true, regexp.MustCompile(`gemma`)},
 	{"nemotron", true, regexp.MustCompile(`nemotron`)},
 	{"phi", true, regexp.MustCompile(`phi-\d`)},
@@ -133,17 +139,61 @@ func (r Router) Traits(key string) Traits {
 
 const IneligibleProprietary = "proprietary model on open-weight-only provider"
 
-func (r Router) Eligible(key string) (bool, string) {
+const IneligibleUnknown = "unclassified family on open-weight-only provider"
+
+func (r Router) openOnly(key string) bool {
 	provider, _, _ := strings.Cut(key, "/")
 	for _, restricted := range r.OpenWeightOnly() {
 		if strings.EqualFold(provider, strings.TrimSpace(restricted)) {
-			if t := r.Traits(key); t.Known && !t.Open {
-				return false, IneligibleProprietary
-			}
-			break
+			return true
+		}
+	}
+	return false
+}
+
+func (r Router) Eligible(key string) (bool, string) {
+	if r.openOnly(key) {
+		t := r.Traits(key)
+		if t.Known && !t.Open {
+			return false, IneligibleProprietary
+		}
+		if !t.Known && lookupGlob(r.UnknownFamilies, key) == "deny" {
+			return false, IneligibleUnknown
 		}
 	}
 	return true, ""
+}
+
+func (r Router) Ineligible(keys []string) (kept []string, byReason map[string][]string) {
+	byReason = make(map[string][]string)
+	for _, key := range keys {
+		if ok, reason := r.Eligible(key); ok {
+			kept = append(kept, key)
+		} else {
+			byReason[reason] = append(byReason[reason], key)
+		}
+	}
+	return kept, byReason
+}
+
+func IneligibleNotes(byReason map[string][]string) []string {
+	var notes []string
+	for _, reason := range []string{IneligibleProprietary, IneligibleUnknown} {
+		if keys := byReason[reason]; len(keys) > 0 {
+			notes = append(notes, "router: ineligible ("+reason+"): "+strings.Join(keys, ", "))
+		}
+	}
+	return notes
+}
+
+func (r Router) UnclassifiedOpenOnly(keys []string) []string {
+	var out []string
+	for _, key := range keys {
+		if r.openOnly(key) && !r.Traits(key).Known && lookupGlob(r.UnknownFamilies, key) != "deny" {
+			out = append(out, key)
+		}
+	}
+	return out
 }
 
 func (r Router) FilterEligible(keys []string) (kept, excluded []string) {

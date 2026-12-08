@@ -21,7 +21,20 @@ func TestModelTraitsAndEligibility(t *testing.T) {
 		{"opencode-go/gpt-5", "gpt", false, modelconfig.TierFrontier, false},
 		{"opencode-go/gpt-oss-120b", "gpt-oss", true, modelconfig.TierStandard, true},
 		{"ollama-cloud/kimi-k3.1-pro", "kimi", true, modelconfig.TierStandard, true},
-		{"opencode-go/qwen4-max", "qwen", true, modelconfig.TierStandard, true},
+		{"opencode-go/qwen4-max", "qwen", false, modelconfig.TierFrontier, false},
+		{"opencode-go/qwen3.8-max", "qwen", false, modelconfig.TierFrontier, false},
+		{"opencode-go/qwen-plus", "qwen", false, modelconfig.TierFrontier, false},
+		{"opencode-go/qwen-turbo", "qwen", false, modelconfig.TierFrontier, false},
+		{"opencode-go/qwen3-coder", "qwen", true, modelconfig.TierStandard, true},
+		{"opencode-go/qwen3-coder-plus", "qwen", true, modelconfig.TierStandard, true},
+		{"ollama-cloud/muse-spark-open", "muse", true, modelconfig.TierStandard, true},
+		{"ollama-cloud/muse-spark", "muse", false, modelconfig.TierFrontier, false},
+		{"ollama-cloud/longcat-flash", "longcat", true, modelconfig.TierLight, true},
+		{"ollama-cloud/step-3.5", "step", true, modelconfig.TierStandard, true},
+		{"ollama-cloud/hy4", "", false, modelconfig.TierStandard, true},
+		{"ollama-cloud/nemotron-3-super", "nemotron", true, modelconfig.TierStandard, true},
+		{"ollama-cloud/gemma4:31b", "gemma", true, modelconfig.TierStandard, true},
+		{"ollama-cloud/mistral-large-4", "mistral", true, modelconfig.TierStandard, true},
 		{"opencode-go/minimax-m4", "minimax", true, modelconfig.TierStandard, true},
 		{"opencode-go/glm-5.4", "glm", true, modelconfig.TierStandard, true},
 		{"ollama-cloud/deepseek-v4-pro:0813", "deepseek", true, modelconfig.TierStandard, true},
@@ -53,6 +66,33 @@ func TestModelTraitsAndEligibility(t *testing.T) {
 				t.Errorf("Eligible = %t, %q; want %t, %q", ok, why, tc.eligible, reason)
 			}
 		})
+	}
+}
+
+func TestUnknownFamilyPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		key   string
+		rules map[string]string
+		allow bool
+	}{
+		{"opencode-go/ergo", nil, true},
+		{"opencode-go/ergo", map[string]string{"opencode-go/*": "deny"}, false},
+		{"opencode-go/ergo", map[string]string{"opencode-go/*": "deny", "opencode-go/ergo*": "allow"}, true},
+		{"ollama-cloud/hy4", map[string]string{"opencode-go/*": "deny"}, true},
+	} {
+		cfg := modelconfig.Router{UnknownFamilies: tc.rules, Unscored: modelconfig.UnscoredDrop}.Layered()
+		ok, reason := cfg.Eligible(tc.key)
+		if !cfg.DropUnscored() || ok != tc.allow || (!ok && reason != modelconfig.IneligibleUnknown) || (ok && reason != "") {
+			t.Errorf("layered policy %v: %s eligible=%v reason=%q drop=%v", tc.rules, tc.key, ok, reason, cfg.DropUnscored())
+		}
+	}
+}
+
+func TestInvalidFallbackPolicies(t *testing.T) {
+	for _, cfg := range []modelconfig.Router{{Unscored: "maybe"}, {UnknownFamilies: map[string]string{"*": "block"}}, {UnknownFamilies: map[string]string{"": "allow"}}} {
+		if cfg.Validate() == nil {
+			t.Errorf("accepted invalid policy: %+v", cfg)
+		}
 	}
 }
 

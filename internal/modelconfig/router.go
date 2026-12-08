@@ -10,6 +10,8 @@ import (
 )
 
 const (
+	UnscoredFallback          = "fallback"
+	UnscoredDrop              = "drop"
 	DefaultStage              = "default"
 	priorTolerance            = 0.01
 	DeciderModeComplete       = "complete"
@@ -26,6 +28,8 @@ const (
 )
 
 type Router struct {
+	Unscored            string                        `json:"unscored,omitempty"`
+	UnknownFamilies     map[string]string             `json:"unknownFamilies,omitempty"`
 	Enabled             bool                          `json:"enabled"`
 	Decider             string                        `json:"decider"`
 	DeciderMode         string                        `json:"deciderMode,omitempty"`
@@ -161,6 +165,10 @@ func (r Router) PrimaryEnabled() bool {
 	return r.Enabled && r.Primary != nil && r.Primary.Enabled
 }
 
+func (r Router) DropUnscored() bool {
+	return r.Unscored == UnscoredDrop
+}
+
 func (r Router) ClassifyMode() bool {
 	return r.DeciderMode == DeciderModeClassify
 }
@@ -200,6 +208,10 @@ func (c Config) RouterConfig() Router {
 func (r Router) Layered() Router {
 	out := DefaultRouter()
 	out.Enabled = r.Enabled
+	if r.Unscored != "" {
+		out.Unscored = r.Unscored
+	}
+	out.UnknownFamilies = layeredValues(nil, r.UnknownFamilies)
 	if r.Decider != "" {
 		out.Decider = r.Decider
 	}
@@ -424,6 +436,19 @@ func (r Router) Validate() error {
 	for _, provider := range r.OpenWeightProviders {
 		if strings.TrimSpace(provider) == "" {
 			return errors.New("openWeightProviders: entries must not be empty")
+		}
+	}
+	switch r.Unscored {
+	case "", UnscoredFallback, UnscoredDrop:
+	default:
+		return fmt.Errorf("unscored: %q is not fallback or drop", r.Unscored)
+	}
+	for _, p := range sortedKeys(r.UnknownFamilies) {
+		if strings.TrimSpace(p) == "" {
+			return errors.New("unknownFamilies: pattern must not be empty")
+		}
+		if v := r.UnknownFamilies[p]; v != "allow" && v != "deny" {
+			return fmt.Errorf("unknownFamilies.%s: %q is not allow or deny", p, v)
 		}
 	}
 	for _, p := range sortedKeys(r.ModelClasses) {
