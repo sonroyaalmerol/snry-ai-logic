@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -91,9 +92,7 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 
 func cloneInput(input map[string]any) map[string]any {
 	out := make(map[string]any, len(input)+1)
-	for key, value := range input {
-		out[key] = value
-	}
+	maps.Copy(out, input)
 	return out
 }
 

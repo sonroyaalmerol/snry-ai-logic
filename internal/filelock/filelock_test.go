@@ -17,9 +17,7 @@ func TestLockSerializesWriters(t *testing.T) {
 	var counter atomic.Int64
 	var wg sync.WaitGroup
 	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for range 100 {
 				unlock, err := Lock(path)
 				if err != nil {
@@ -34,7 +32,7 @@ func TestLockSerializesWriters(t *testing.T) {
 					return
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if got := counter.Load(); got != 200 {

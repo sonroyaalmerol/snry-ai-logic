@@ -61,8 +61,7 @@ func BeforeCompact(ctx context.Context, host ports.Host, doer availability.Doer,
 	result, err := summarize(ctx, host, doer, endpoints, prefs, ev)
 	if err != nil {
 		reason := err.Error()
-		var c *cancelError
-		if errors.As(err, &c) {
+		if c, ok := errors.AsType[*cancelError](err); ok {
 			reason = c.reason
 		}
 		return cancelResult(ctx, host, reason)

@@ -221,6 +221,9 @@ func TestImplementerCandidatesChain(t *testing.T) {
 	wantStrings(t, keys, "antigravity/gemini-4-hydrogen-low", "antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/mimo-v2.6-flash", "anthropic/claude-sonnet-5-5")
 
 	keys, missing = full.ImplementerCandidates([]string{"anthropic/claude-sonnet-5-5", "antigravity/gemini-4-carbon-medium", "ollama-cloud/mimo-v2.6-flash"})
+	if missing != nil {
+		t.Fatalf("with preferences: %v", missing)
+	}
 	wantStrings(t, keys, "anthropic/claude-sonnet-5-5", "antigravity/gemini-4-carbon-medium", "ollama-cloud/mimo-v2.6-flash")
 
 	keys, missing = full.ImplementerCandidates([]string{"zai/gone", "antigravity/gemini-9-ogre-low"})

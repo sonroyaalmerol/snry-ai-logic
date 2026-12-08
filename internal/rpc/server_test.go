@@ -487,8 +487,8 @@ func TestServerBeforeCompact(t *testing.T) {
 		return ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "SUMMARY"}}, Usage: json.RawMessage(`{"totalTokens":5}`)}, nil
 	}
 	raw := rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodEventBeforeCompact, rpc.EventBeforeCompactParams{
-		Ctx:             "compact-1",
-		CompactionEvent: engine.CompactionEvent{Reason: "manual", CustomInstructions: "focus", PreviousSummary: "earlier", Transcript: "transcript", ModifiedPaths: []string{"b.go", "a.go"}},
+		Ctx:    "compact-1",
+		Reason: "manual", CustomInstructions: "focus", PreviousSummary: "earlier", Transcript: "transcript", ModifiedPaths: []string{"b.go", "a.go"},
 	})
 	if raw != `{"cancel":false,"summary":"SUMMARY\n\nModified paths tracked by Pi: a.go, b.go","modelId":"glm-5.3-flash","provider":"zai","usage":{"totalTokens":5}}` {
 		t.Fatalf("before_compact = %s", raw)
@@ -510,8 +510,8 @@ func TestServerBeforeCompact(t *testing.T) {
 
 	h.fake.AppendEntry(workflow.MarkerType, map[string]any{"id": "run-abc123", "stage": 1})
 	raw = rpctest.CallRaw(t, h.peer, h.ctx, rpc.MethodEventBeforeCompact, rpc.EventBeforeCompactParams{
-		Ctx:             "compact-2",
-		CompactionEvent: engine.CompactionEvent{Reason: "threshold", Transcript: "transcript"},
+		Ctx:    "compact-2",
+		Reason: "threshold", Transcript: "transcript",
 	})
 	if raw != `{"cancel":true}` {
 		t.Fatalf("threshold compaction inside a stage = %s", raw)

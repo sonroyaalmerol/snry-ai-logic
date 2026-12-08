@@ -193,13 +193,13 @@ func (m *Meter) Probe(ctx context.Context, provider string) (Reading, error) {
 func (m *Meter) read(ctx context.Context, provider string) (Reading, error) {
 	if provider == modelconfig.AntigravityProvider {
 		if m.gemini == nil {
-			return Reading{Availability: Availability{Status: StatusUnavailable, Detail: DetailQuotaCheckUnavailable}}, nil
+			return Reading{Status: StatusUnavailable, Detail: DetailQuotaCheckUnavailable}, nil
 		}
 		return m.gemini(ctx)
 	}
 	route, ok := RouteForProvider(provider)
 	if !ok {
-		return Reading{Availability: Availability{Status: StatusReady, Detail: DetailQuotaUnmetered}}, nil
+		return Reading{Status: StatusReady, Detail: DetailQuotaUnmetered}, nil
 	}
 	return ScoutReading(ctx, m.models, m.doer, m.endpoints, route)
 }

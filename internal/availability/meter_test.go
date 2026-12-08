@@ -181,7 +181,7 @@ func TestGeminiReadingReportsUtilization(t *testing.T) {
 	}
 
 	reading, err := GeminiReading(context.Background(), nil)
-	if err != nil || reading != (Reading{Availability: Availability{Status: StatusUnknown, Detail: DetailQuotaCheckUnavailable}}) {
+	if err != nil || reading != (Reading{Status: StatusUnknown, Detail: DetailQuotaCheckUnavailable}) {
 		t.Fatalf("nil runner = (%+v, %v), want an unknown reading without utilization", reading, err)
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
@@ -220,9 +220,7 @@ func (s *quotaServer) hitCounts() map[string]int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make(map[string]int, len(s.hits))
-	for path, n := range s.hits {
-		out[path] = n
-	}
+	maps.Copy(out, s.hits)
 	return out
 }
 
@@ -338,7 +336,7 @@ func TestMeterKeepsUnknownUtilizationExplicit(t *testing.T) {
 		t.Fatalf("an unmetered provider has no utilization, got (%v, %v)", util, ok)
 	}
 	reading, err := meter.Probe(ctx, "custom")
-	if err != nil || reading != (Reading{Availability: Availability{Status: StatusReady, Detail: DetailQuotaUnmetered}}) {
+	if err != nil || reading != (Reading{Status: StatusReady, Detail: DetailQuotaUnmetered}) {
 		t.Fatalf("Probe(custom) = (%+v, %v), want ready and unmetered without utilization", reading, err)
 	}
 	if avail, err := meter.Antigravity()(ctx); err != nil || avail != (Availability{Status: StatusUnavailable, Detail: DetailQuotaCheckUnavailable}) {

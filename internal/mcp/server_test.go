@@ -837,12 +837,7 @@ type failingWriter struct{}
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("stdout closed") }
 
 func contains(list []string, value string) bool {
-	for _, item := range list {
-		if item == value {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(list, value)
 }
 
 func jsonEqual(t *testing.T, got, want json.RawMessage) bool {
@@ -860,7 +855,6 @@ func jsonEqual(t *testing.T, got, want json.RawMessage) bool {
 type rootsHandler struct {
 	fakeHandler
 	changed atomic.Int32
-	timeout time.Duration
 }
 
 func (h *rootsHandler) RootsChanged() {

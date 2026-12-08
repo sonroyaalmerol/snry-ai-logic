@@ -8,11 +8,6 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 )
 
-//go:fix inline
-func stepPtr(v float64) *float64 {
-	return new(v)
-}
-
 func TestEscalatorTierCeiling(t *testing.T) {
 	for _, ceiling := range []string{"light", "standard", "frontier", ""} {
 		t.Run(ceiling, func(t *testing.T) {

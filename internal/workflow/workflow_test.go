@@ -36,10 +36,6 @@ func TestPresetBehavior(t *testing.T) {
 	}
 }
 
-func strPtr(s string) *string {
-	return &s
-}
-
 func TestGuardrails_StagesAndJumpProblem(t *testing.T) {
 	if MaxRecoveries != 2 {
 		t.Fatalf("MaxRecoveries = %d, want 2", MaxRecoveries)
@@ -52,23 +48,23 @@ func TestGuardrails_StagesAndJumpProblem(t *testing.T) {
 		t.Fatalf("StageNames = %v, want %v", StageNames, wantStages)
 	}
 
-	if got := JumpProblem(1, 1, strPtr("x")); !strings.Contains(got, "current stage") || got != ErrJumpCurrentStage {
+	if got := JumpProblem(1, 1, new("x")); !strings.Contains(got, "current stage") || got != ErrJumpCurrentStage {
 		t.Fatalf("JumpProblem(1, 1, x) = %q, want %q", got, ErrJumpCurrentStage)
 	}
 	wantSkip := "Skipping ahead needs a brief: write what Execute should rely on (findings, decisions, the plan) so it replaces the skipped handoffs."
 	if got := JumpProblem(0, 3, nil); !strings.Contains(got, "needs a brief") || got != wantSkip {
 		t.Fatalf("JumpProblem(0, 3, nil) = %q, want %q", got, wantSkip)
 	}
-	if got := JumpProblem(0, 3, strPtr("  ")); !strings.Contains(got, "needs a brief") || got != wantSkip {
+	if got := JumpProblem(0, 3, new("  ")); !strings.Contains(got, "needs a brief") || got != wantSkip {
 		t.Fatalf("JumpProblem(0, 3, blank) = %q, want %q", got, wantSkip)
 	}
-	if got := JumpProblem(0, 3, strPtr("Change retry to 45")); got != "" {
+	if got := JumpProblem(0, 3, new("Change retry to 45")); got != "" {
 		t.Fatalf("JumpProblem(0, 3, brief) = %q, want empty", got)
 	}
 	if got := JumpProblem(3, 1, nil); got != "" {
 		t.Fatalf("JumpProblem(3, 1, nil) = %q, want empty", got)
 	}
-	if got := JumpProblem(2, 0, strPtr("redo with ownership focus")); got != "" {
+	if got := JumpProblem(2, 0, new("redo with ownership focus")); got != "" {
 		t.Fatalf("JumpProblem(2, 0, brief) = %q, want empty", got)
 	}
 }
@@ -124,7 +120,7 @@ func TestGuardrails_HandoffProblem(t *testing.T) {
 
 func TestGuardrails_BindStageWorker(t *testing.T) {
 	execMarker := ports.Marker{ID: "run-abc123", Stage: 3}
-	explore := WorkerParams{Prompt: "Where is BindTask defined?", RunID: strPtr("run-abc123")}
+	explore := WorkerParams{Prompt: "Where is BindTask defined?", RunID: new("run-abc123")}
 	if blk := BindStageWorker(execMarker, &explore); blk != nil {
 		t.Fatalf("expected nil block for Execute exploration, got %+v", blk)
 	}
@@ -136,12 +132,12 @@ func TestGuardrails_BindStageWorker(t *testing.T) {
 		t.Fatalf("expected Execute reviewPaths block, got %+v", blk)
 	}
 	for _, model := range []string{"antigravity/gemini-4-hydrogen-low", "antigravity/"} {
-		if blk := BindStageWorker(execMarker, &WorkerParams{Prompt: "Audit", Model: strPtr(model)}); blk == nil || !blk.Block || blk.Reason != ErrExecuteWorkerReview {
+		if blk := BindStageWorker(execMarker, &WorkerParams{Prompt: "Audit", Model: new(model)}); blk == nil || !blk.Block || blk.Reason != ErrExecuteWorkerReview {
 			t.Fatalf("Execute with the Antigravity key %q = %+v, want a review block", model, blk)
 		}
 	}
 	for _, model := range []string{"zai/glm-5.3-flash", "gemini-4-hydrogen-low", "unknown-model"} {
-		audit := WorkerParams{Prompt: "Audit", Model: strPtr(model)}
+		audit := WorkerParams{Prompt: "Audit", Model: new(model)}
 		if blk := BindStageWorker(execMarker, &audit); blk != nil || audit.RunID != nil || audit.Model == nil || *audit.Model != model {
 			t.Fatalf("Execute exploration with model %q = %+v, params %+v; want it to pass and keep the model", model, blk, audit)
 		}
@@ -173,13 +169,13 @@ func TestGuardrails_BindStageWorker(t *testing.T) {
 	}
 
 	wrongRun := bound
-	wrongRun.RunID = strPtr("run-def456")
+	wrongRun.RunID = new("run-def456")
 	if blk := BindStageWorker(resMarker, &wrongRun); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
 		t.Fatalf("expected mismatched runId block, got %+v", blk)
 	}
 
 	wrongStage := bound
-	wrongStage.Stage = strPtr("review")
+	wrongStage.Stage = new("review")
 	if blk := BindStageWorker(resMarker, &wrongStage); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
 		t.Fatalf("expected review stage block in Research, got %+v", blk)
 	}
@@ -250,7 +246,7 @@ func TestStatusAndNudgeTexts(t *testing.T) {
 func TestBindStageWorkerKeepsAnExplicitModelThroughResearch(t *testing.T) {
 	resMarker := ports.Marker{ID: "run-abc123", Stage: 0}
 	for _, model := range []string{"zai/glm-5.3-flash", "gemini-4-hydrogen-low"} {
-		bound := WorkerParams{Prompt: "Check source", Model: strPtr(model)}
+		bound := WorkerParams{Prompt: "Check source", Model: new(model)}
 		if blk := BindStageWorker(resMarker, &bound); blk != nil {
 			t.Fatalf("expected Research discovery bind to succeed for %q, got %+v", model, blk)
 		}
@@ -262,7 +258,7 @@ func TestBindStageWorkerKeepsAnExplicitModelThroughResearch(t *testing.T) {
 			t.Fatalf("marshaled bound = %s, want %s", raw, want)
 		}
 	}
-	if blk := BindStageWorker(resMarker, &WorkerParams{Prompt: "Check source", Stage: strPtr("review"), Model: strPtr("gemini-4-hydrogen-low")}); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
+	if blk := BindStageWorker(resMarker, &WorkerParams{Prompt: "Check source", Stage: new("review"), Model: new("gemini-4-hydrogen-low")}); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
 		t.Fatalf("a review stage stays blocked in Research whatever the model: %+v", blk)
 	}
 }

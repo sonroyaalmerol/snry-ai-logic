@@ -333,6 +333,9 @@ func TestRouter_AgyDiscoveryFavoursTheRankedScout(t *testing.T) {
 	if limited.IsError || limited.Details["model"] != "zai/glm-5.3-flash" {
 		t.Fatalf("workerCandidates must restrict the ranking: %+v", limited)
 	}
+	if *calls != 1 {
+		t.Fatalf("a restricted dispatch classifies once: %d calls", *calls)
+	}
 	if notes := e.routerNotes(limited); len(notes) != 1 || !strings.HasPrefix(notes[0], "router[classifier]: zai/glm-5.3-flash U=") {
 		t.Fatalf("notes = %q", notes)
 	}

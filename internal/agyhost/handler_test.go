@@ -316,7 +316,6 @@ type fakeExecutor struct {
 	rewritten map[string]any
 	result    engine.ToolResult
 	err       error
-	progress  []string
 	calls     []string
 	params    []string
 	settle    func()

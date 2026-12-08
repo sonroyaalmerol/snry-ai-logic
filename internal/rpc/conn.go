@@ -74,7 +74,7 @@ type Conn struct {
 	handler  Handler
 	handlers sync.WaitGroup
 	mu       sync.Mutex
-	nextID   uint64
+	nextID   atomic.Uint64
 	out      map[uint64]*pending
 	in       map[string]context.CancelFunc
 	shut     sync.Once
@@ -125,7 +125,7 @@ func (c *Conn) Call(ctx context.Context, method string, params any) (json.RawMes
 	if err != nil {
 		return nil, err
 	}
-	id := atomic.AddUint64(&c.nextID, 1)
+	id := c.nextID.Add(1)
 	p := &pending{done: make(chan struct{})}
 	c.mu.Lock()
 	select {
@@ -388,8 +388,7 @@ func (c *Conn) invoke(id json.RawMessage, method string, params json.RawMessage)
 }
 
 func errorOf(err error) *Error {
-	var e *Error
-	if errors.As(err, &e) {
+	if e, ok := errors.AsType[*Error](err); ok {
 		return e
 	}
 	if errors.Is(err, context.Canceled) {

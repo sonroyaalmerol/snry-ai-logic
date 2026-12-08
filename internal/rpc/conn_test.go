@@ -32,7 +32,7 @@ func (b *lockedBuffer) lines() []string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var out []string
-	for _, line := range strings.Split(b.buf.String(), "\n") {
+	for line := range strings.SplitSeq(b.buf.String(), "\n") {
 		if line != "" {
 			out = append(out, line)
 		}
@@ -202,7 +202,7 @@ func TestConnRoundTrip(t *testing.T) {
 	if err != nil || string(raw) != `"pong"` {
 		t.Fatalf("ping = %s (%v)", raw, err)
 	}
-	raw, err = core.Call(context.Background(), "nope", nil)
+	_, err = core.Call(context.Background(), "nope", nil)
 	if !errors.As(err, &rpcErr) || rpcErr.Code != rpc.CodeMethodNotFound {
 		t.Fatalf("unknown = %v", err)
 	}
@@ -496,7 +496,7 @@ func TestConnTransportCloseEndsServe(t *testing.T) {
 	_ = peerIn.Close()
 	_ = peerOut.Close()
 	deadline := time.After(5 * time.Second)
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		select {
 		case err := <-errs:
 			if err != nil && !errors.Is(err, rpc.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
@@ -717,7 +717,7 @@ func TestConnSerializedWrites(t *testing.T) {
 		}
 	}()
 	var wg sync.WaitGroup
-	for i := 0; i < 64; i++ {
+	for i := range 64 {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()

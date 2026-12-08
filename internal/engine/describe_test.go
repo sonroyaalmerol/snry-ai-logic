@@ -29,8 +29,6 @@ type schema struct {
 	Items                *schema           `json:"items"`
 }
 
-func intPtr(n int) *int { return &n }
-
 func parseSchema(t *testing.T, raw json.RawMessage) schema {
 	t.Helper()
 	var s schema

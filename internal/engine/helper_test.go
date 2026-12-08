@@ -178,14 +178,6 @@ func (e *env) selectCalls() []selectCall {
 	return slices.Clone(e.selects)
 }
 
-func (e *env) lastSelect() *selectCall {
-	calls := e.selectCalls()
-	if len(calls) == 0 {
-		return nil
-	}
-	return &calls[len(calls)-1]
-}
-
 func (e *env) lastMessage() portstest.SentMessage {
 	if len(e.fake.Messages) == 0 {
 		return portstest.SentMessage{}

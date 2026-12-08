@@ -55,7 +55,7 @@ func clamp01(v float64) float64 {
 }
 
 func unread(status Status, detail string) Reading {
-	return Reading{Availability: Availability{Status: status, Detail: detail}}
+	return Reading{Status: status, Detail: detail}
 }
 
 type Doer interface {
@@ -346,9 +346,9 @@ func ScoutReading(ctx context.Context, keys KeySource, doer Doer, endpoints Endp
 		status = StatusReady
 	}
 	return Reading{
-		Availability: Availability{Status: status, Detail: IncludedHeadroomText(int(math.Floor(headroom)))},
-		Util:         clamp01(1 - headroom/100),
-		HasUtil:      true,
+		Status: status, Detail: IncludedHeadroomText(int(math.Floor(headroom))),
+		Util:    clamp01(1 - headroom/100),
+		HasUtil: true,
 	}, nil
 }
 
@@ -449,10 +449,8 @@ func GeminiReading(ctx context.Context, runner CommandRunner) (Reading, error) {
 					status = StatusReady
 				}
 				return Reading{
-					Availability: Availability{
-						Status: status,
-						Detail: GeminiRemainingText(int(math.Floor(headroom * 100))),
-					},
+					Status:  status,
+					Detail:  GeminiRemainingText(int(math.Floor(headroom * 100))),
 					Util:    clamp01(1 - headroom),
 					HasUtil: true,
 				}, nil

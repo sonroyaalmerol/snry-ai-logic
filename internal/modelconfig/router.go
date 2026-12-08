@@ -117,16 +117,6 @@ func DefaultRouter() Router {
 	}
 }
 
-//go:fix inline
-func floatPtr(v float64) *float64 {
-	return new(v)
-}
-
-//go:fix inline
-func boolPtr(v bool) *bool {
-	return new(v)
-}
-
 func DefaultPrimaryRouter() PrimaryRouter {
 	return PrimaryRouter{
 		Followup:    new(thresholdFollowup),

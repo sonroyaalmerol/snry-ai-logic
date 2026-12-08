@@ -69,8 +69,8 @@ func (h *RemoteHost) enter(token string) {
 
 func (h *RemoteHost) exit(token string) {
 	h.mu.Lock()
-	for i := len(h.inflight) - 1; i >= 0; i-- {
-		if h.inflight[i] == token {
+	for i, v := range slices.Backward(h.inflight) {
+		if v == token {
 			h.inflight = slices.Delete(h.inflight, i, i+1)
 			break
 		}

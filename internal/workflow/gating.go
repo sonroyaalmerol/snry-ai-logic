@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
@@ -109,9 +110,9 @@ func StageMarker(sess EntryReader) (ports.Marker, bool) {
 		Stage   *int           `json:"stage"`
 		Primary *ports.Current `json:"primary"`
 	}
-	for i := len(entries) - 1; i >= 0; i-- {
+	for _, entrie := range slices.Backward(entries) {
 		var m rawMarker
-		if err := json.Unmarshal(entries[i], &m); err != nil {
+		if err := json.Unmarshal(entrie, &m); err != nil {
 			continue
 		}
 		if m.ID != nil && ValidRunID(*m.ID) && m.Stage != nil && ValidStage(*m.Stage) {

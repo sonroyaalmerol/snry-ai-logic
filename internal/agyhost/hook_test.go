@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,9 +80,7 @@ func (f *fixture) stopPayload(patch map[string]any) string {
 	payload["terminationReason"] = "end_turn"
 	payload["executionNum"] = 1
 	payload["error"] = nil
-	for key, value := range patch {
-		payload[key] = value
-	}
+	maps.Copy(payload, patch)
 	return f.json(payload)
 }
 
@@ -267,9 +266,7 @@ func TestHookPreToolUseAcceptsPayloadAliases(t *testing.T) {
 	for name, patch := range cases {
 		payload := f.common("PreToolUse")
 		delete(payload, "workspacePaths")
-		for key, value := range patch {
-			payload[key] = value
-		}
+		maps.Copy(payload, patch)
 		if got := f.hook("pre-tool-use", f.json(payload)); got != want {
 			t.Errorf("%s: hook = %+v, want %+v", name, got, want)
 		}

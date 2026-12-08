@@ -421,7 +421,7 @@ func TestPrimaryRouterDefaultsAndLayering(t *testing.T) {
 	if err := partial.Validate(); err != nil {
 		t.Fatalf("partial.Validate = %v", err)
 	}
-	explicit := modelconfig.Router{RetryFloorStep: ptr(0)}
+	explicit := modelconfig.Router{RetryFloorStep: new(float64(0))}
 	if explicit.RetryStep() != 0 {
 		t.Fatal("an explicit zero retry step must win")
 	}
@@ -565,14 +565,4 @@ func TestRouterDeciderModeLayersPerField(t *testing.T) {
 	if provider != "cloudflare-workers-ai" || id != "@cf/cloudflare/clef-flash" {
 		t.Fatalf("the decider key must split on the first slash: %q %q", provider, id)
 	}
-}
-
-//go:fix inline
-func ptr(v float64) *float64 {
-	return new(v)
-}
-
-//go:fix inline
-func boolPtr(v bool) *bool {
-	return new(v)
 }

@@ -404,13 +404,11 @@ func TestUpdateStateSerializesConcurrentPatches(t *testing.T) {
 	var wg sync.WaitGroup
 	failures := make(chan error, 20)
 	for range 20 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if _, err := store.UpdateState(id, func(st *State) { st.Recoveries++ }); err != nil {
 				failures <- err
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	close(failures)
