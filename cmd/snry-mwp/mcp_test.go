@@ -212,10 +212,14 @@ func TestHookGatesTheStageStartedOverMCP(t *testing.T) {
 		t.Fatalf("session-start exit = %d stderr %q", code, stderr.String())
 	}
 	var context struct {
-		AdditionalContext string `json:"additional_context"`
+		InjectSteps []struct {
+			SystemMessage struct {
+				SystemMessage string `json:"systemMessage"`
+			} `json:"systemMessage"`
+		} `json:"injectSteps"`
 	}
 	must(t, json.Unmarshal([]byte(strings.TrimSpace(stdout.String())), &context))
-	if !strings.HasPrefix(context.AdditionalContext, "MWP stage Research of run run-") || stderr.Len() != 0 {
+	if len(context.InjectSteps) != 1 || !strings.HasPrefix(context.InjectSteps[0].SystemMessage.SystemMessage, "MWP stage Research of run run-") || stderr.Len() != 0 {
 		t.Fatalf("session-start = %q stderr %q", stdout.String(), stderr.String())
 	}
 	stdout.Reset()
@@ -229,7 +233,7 @@ func TestHookGatesTheStageStartedOverMCP(t *testing.T) {
 		Reason   string `json:"reason"`
 	}
 	must(t, json.Unmarshal([]byte(strings.TrimSpace(stdout.String())), &decision))
-	if decision.Decision != "block" || decision.Reason != workflow.NudgeText(workflow.StageResearch) || stderr.Len() != 0 {
+	if decision.Decision != "continue" || decision.Reason != workflow.NudgeText(workflow.StageResearch) || stderr.Len() != 0 {
 		t.Fatalf("stop = %q stderr %q", stdout.String(), stderr.String())
 	}
 	sessions, err := os.ReadDir(filepath.Join(stateDir, "sessions"))

@@ -198,8 +198,8 @@ func (r hookRun) stop(ctx context.Context, payload hookPayload, stdout io.Writer
 	if _, err := sess.BumpNudge(stage.file.SessionID); err != nil {
 		r.log(fmt.Sprintf(HookNudgeSaveFmt, stage.file.SessionID, err))
 	}
-	if err := writeHookDecision(stdout, DecisionBlock, workflow.NudgeText(stage.marker.Stage)); err != nil {
-		r.log(fmt.Sprintf(HookWriteFmt, DecisionBlock, err))
+	if err := writeHookDecision(stdout, DecisionContinue, workflow.NudgeText(stage.marker.Stage)); err != nil {
+		r.log(fmt.Sprintf(HookWriteFmt, DecisionContinue, err))
 	}
 	return 0
 }

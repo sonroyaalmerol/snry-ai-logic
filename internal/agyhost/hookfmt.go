@@ -16,8 +16,8 @@ const (
 	EventSessionStart = "session-start"
 	EventStop         = "stop"
 
-	DecisionDeny  = "deny"
-	DecisionBlock = "block"
+	DecisionDeny     = "deny"
+	DecisionContinue = "continue"
 
 	HookReadLimit = 16 << 20
 
@@ -67,8 +67,16 @@ type hookDecision struct {
 	Reason   string `json:"reason"`
 }
 
+type hookStep struct {
+	SystemMessage hookSystemMessage `json:"systemMessage"`
+}
+
+type hookSystemMessage struct {
+	SystemMessage string `json:"systemMessage"`
+}
+
 type hookContext struct {
-	AdditionalContext string `json:"additional_context"`
+	InjectSteps []hookStep `json:"injectSteps"`
 }
 
 type hookPayload struct {
@@ -267,7 +275,7 @@ func writeHookDecision(w io.Writer, decision, reason string) error {
 }
 
 func writeHookContext(w io.Writer, text string) error {
-	return writeHookJSON(w, hookContext{AdditionalContext: text})
+	return writeHookJSON(w, hookContext{InjectSteps: []hookStep{{SystemMessage: hookSystemMessage{SystemMessage: text}}}})
 }
 
 func writeHookJSON(w io.Writer, value any) error {

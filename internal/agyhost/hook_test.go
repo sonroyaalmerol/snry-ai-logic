@@ -117,7 +117,7 @@ func denyJSON(reason string) string {
 }
 
 func contextJSON(text string) string {
-	data, err := json.Marshal(map[string]string{"additional_context": text})
+	data, err := json.Marshal(map[string]any{"injectSteps": []any{map[string]any{"systemMessage": map[string]string{"systemMessage": text}}}})
 	if err != nil {
 		panic(err)
 	}
@@ -390,7 +390,7 @@ func TestHookStopNudgesUntilTheCap(t *testing.T) {
 	host, _ := f.stageAt(workflow.StageDesign)
 	session := host.Session().SessionID()
 	nudge := func(text string) hookResult {
-		data, err := json.Marshal(map[string]string{"decision": "block", "reason": text})
+		data, err := json.Marshal(map[string]string{"decision": "continue", "reason": text})
 		must(t, err)
 		return hookResult{Stdout: string(data) + "\n"}
 	}
