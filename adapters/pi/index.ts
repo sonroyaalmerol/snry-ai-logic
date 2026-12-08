@@ -537,7 +537,7 @@ export default async function (pi: ExtensionAPI) {
 				return null;
 			case "models.available": {
 				const models = ctx.scopedModels.length ? ctx.scopedModels.map(({ model }) => model) : ctx.modelRegistry.getAvailable();
-				return models.map(({ provider, id }) => ({ provider, id }));
+				return models.map(({ provider, id, name }) => ({ provider, id, name }));
 			}
 			case "models.apiKey": {
 				const provider = text(params.provider);
