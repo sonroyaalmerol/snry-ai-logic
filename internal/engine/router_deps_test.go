@@ -66,7 +66,7 @@ func TestEngineWiresTheRouterIntoTheWorkers(t *testing.T) {
 	second, err := routed.Execute(e.ctx, worker.ToolImplementWorkerName, "call-2", params, nil)
 	must(t, err)
 	notes, _ = second.Details["router"].([]string)
-	if second.IsError || second.Details["model"] != "antigravity/gemini-4-carbon-medium" || !slices.Contains(notes, "router: retry 1; floor raised to 0.65; demoted ollama-cloud/kimi-k2.7-code") {
+	if second.IsError || second.Details["model"] != "antigravity/gemini-4-carbon-medium" || !slices.Contains(notes, "router: retry 1; floor raised to 0.65; tier ceiling frontier; demoted ollama-cloud/kimi-k2.7-code") {
 		t.Fatalf("the engine's shared escalator must demote the first model: %+v notes %q", second, notes)
 	}
 

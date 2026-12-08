@@ -446,3 +446,80 @@ func TestPickImplementerWithMeterProbesEachProviderOnce(t *testing.T) {
 		t.Fatalf("quota endpoint hits = %v, want %v", env.hitCounts(), want)
 	}
 }
+
+func TestPickImplementer_Eligibility(t *testing.T) {
+	env := newPickerEnv(t)
+	ctx := context.Background()
+	piModels := []ports.Model{
+		{Provider: "opencode-go", ID: "grok-4.7"},
+		{Provider: "opencode-go", ID: "kimi-k3.1-pro"},
+		{Provider: "zai", ID: "glm-5.4"},
+	}
+	inv := inventory.NewSet(piModels, nil, nil, nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"usage": map[string]any{
+				"rolling": map[string]any{"status": "ok", "percent": 0},
+				"weekly":  map[string]any{"status": "ok", "percent": 0},
+				"monthly": map[string]any{"status": "ok", "percent": 0},
+			},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	endpoints := availability.Endpoints{Go: srv.URL + "/go", GLM: env.endpoints.GLM, Mimo: env.endpoints.Mimo}
+	fake := portstest.New(t.TempDir(), t.TempDir())
+	fake.FindFn = func(provider, id string) (ports.ModelRef, bool) {
+		return ports.ModelRef{Provider: provider, ID: id}, true
+	}
+	fake.APIKeyFn = func(context.Context, string) (string, error) { return "key", nil }
+	fake.AvailableFn = func(context.Context) ([]ports.Model, error) { return slices.Clone(piModels), nil }
+
+	cfg := modelconfig.Config{
+		Implementers: []string{"opencode-go/grok-4.7", "opencode-go/kimi-k3.1-pro"},
+	}
+	res, err := PickImplementer(ctx, cfg, inv, fake.Models(), srv.Client(), endpoints, nil, nil)
+	if err != nil {
+		t.Fatalf("PickImplementer err = %v", err)
+	}
+	if res.Model != "opencode-go/kimi-k3.1-pro" {
+		t.Fatalf("Model = %q, want opencode-go/kimi-k3.1-pro", res.Model)
+	}
+	if !slices.ContainsFunc(res.Notes, func(n string) bool { return strings.Contains(n, "opencode-go/grok-4.7") }) {
+		t.Fatalf("notes = %q, want grok-4.7 named as ineligible", res.Notes)
+	}
+
+	allBad := modelconfig.Config{
+		Implementers: []string{"opencode-go/grok-4.7"},
+	}
+	none, err := PickImplementer(ctx, allBad, inv, fake.Models(), srv.Client(), endpoints, nil, nil)
+	if err != nil {
+		t.Fatalf("PickImplementer(all ineligible) err = %v", err)
+	}
+	if none.Model != "" || !slices.Contains(none.Notes, DetailNoEligibleImplementer) {
+		t.Fatalf("all ineligible = %+v, want empty model and %q", none, DetailNoEligibleImplementer)
+	}
+
+	var decision Decision
+	routerFn := func(_ context.Context, _, _ string, keys []string) Decision {
+		decision = Decision{
+			Source: "stub",
+			Notes:  []string{"router[stub]: opencode-go/kimi-k3.1-pro U=0.90 [standard]"},
+			Ranked: []Scored{{Key: "opencode-go/kimi-k3.1-pro", U: 0.9}},
+		}
+		return decision
+	}
+	choice, err := PickImplementerWith(ctx, cfg, inv, fake.Models(), srv.Client(), endpoints, nil, nil, PickOptions{Stage: "execute", Prompt: "Fix it", Router: routerFn})
+	if err != nil {
+		t.Fatalf("PickImplementerWith err = %v", err)
+	}
+	if choice.Model != "opencode-go/kimi-k3.1-pro" {
+		t.Fatalf("Model = %q, want opencode-go/kimi-k3.1-pro", choice.Model)
+	}
+	if len(choice.Notes) < len(decision.Notes) || !slices.Equal(choice.Notes[:len(decision.Notes)], decision.Notes) {
+		t.Fatalf("decision.Notes must be prefix of choice.Notes: got %q, prefix %q", choice.Notes, decision.Notes)
+	}
+	if !slices.ContainsFunc(choice.Notes[len(decision.Notes):], func(n string) bool { return strings.Contains(n, "opencode-go/grok-4.7") }) {
+		t.Fatalf("eligibility note must follow decision.Notes: %q", choice.Notes)
+	}
+}

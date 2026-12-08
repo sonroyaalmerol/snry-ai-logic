@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
@@ -78,10 +79,24 @@ func PickImplementerWith(
 	if len(order) == 0 {
 		return ImplementerChoice{Model: "", Notes: append(notes, DetailEveryProviderSkipped)}, nil
 	}
+	order, excluded := cfg.RouterConfig().FilterEligible(order)
+	var eligNote string
+	if len(excluded) > 0 {
+		eligNote = fmt.Sprintf("router: ineligible (%s): %s", modelconfig.IneligibleProprietary, strings.Join(excluded, ", "))
+	}
+	if len(order) == 0 {
+		if eligNote != "" {
+			notes = append(notes, eligNote)
+		}
+		return ImplementerChoice{Model: "", Notes: append(notes, DetailNoEligibleImplementer)}, nil
+	}
 	if opts.Router != nil {
 		decision := opts.Router(ctx, opts.Stage, opts.Prompt, order)
 		order = ApplyOrder(order, decision, opts.Demote)
 		notes = append(notes, decision.Notes...)
+	}
+	if eligNote != "" && !slices.Contains(notes, eligNote) {
+		notes = append(notes, eligNote)
 	}
 	var fallbackKeys []string
 	for _, key := range order {

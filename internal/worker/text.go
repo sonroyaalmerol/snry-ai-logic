@@ -136,6 +136,6 @@ const (
 	ImplementStage           = "implement"
 
 	RouterNoteFmt    = "\n\nRouter: %s"
-	RouterRetryFmt   = "router: retry %d; floor raised to %.2f"
+	RouterRetryFmt   = "router: retry %d; floor raised to %.2f; tier ceiling %s"
 	RouterDemotedFmt = "; demoted %s"
 )

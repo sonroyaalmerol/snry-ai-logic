@@ -58,7 +58,7 @@ func (t routeTask) notes(decision router.Decision) []string {
 	if t.attempts == 0 {
 		return notes
 	}
-	note := fmt.Sprintf(RouterRetryFmt, t.attempts, t.raised.FloorFor(t.stage))
+	note := fmt.Sprintf(RouterRetryFmt, t.attempts, t.raised.FloorFor(t.stage), t.raised.MaxTierFor(t.stage))
 	if len(t.exclude) > 0 {
 		demoted := make([]string, 0, len(t.exclude))
 		for key := range t.exclude {
@@ -96,6 +96,27 @@ func candidateKeys(candidates []availability.Candidate) []string {
 		keys = append(keys, cand.Key)
 	}
 	return keys
+}
+
+func dropExcluded(candidates []availability.Candidate, excluded []string) []availability.Candidate {
+	if len(excluded) == 0 {
+		return candidates
+	}
+	out := make([]availability.Candidate, 0, len(candidates))
+	for _, cand := range candidates {
+		if !slices.Contains(excluded, cand.Key) {
+			out = append(out, cand)
+		}
+	}
+	return out
+}
+
+func DropExcluded(candidates []availability.Candidate, excluded []string) []availability.Candidate {
+	return dropExcluded(candidates, excluded)
+}
+
+func OrderCandidates(candidates []availability.Candidate, order []string) []availability.Candidate {
+	return orderCandidates(candidates, order)
 }
 
 func orderCandidates(candidates []availability.Candidate, order []string) []availability.Candidate {
