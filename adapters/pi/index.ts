@@ -361,8 +361,9 @@ function execFailure(command: string, error: unknown): string {
 	const signal = field(error, "signal");
 	const killed = field(error, "killed") === true;
 	const exited = typeof code === "number" || (typeof signal === "string" && !killed);
-	if (!exited) {
-		const reason = killed ? `timed out after ${describeTimeoutMs} ms` : describe(error);
+	const spawnFailure = typeof code === "string";
+	if (!exited || spawnFailure) {
+		const reason = killed && !spawnFailure ? `timed out after ${describeTimeoutMs} ms` : describe(error);
 		return `could not run ${command}: ${reason}`;
 	}
 	const status = typeof code === "number" ? `exited with code ${code}` : `was killed by ${signal}`;
@@ -399,7 +400,8 @@ export default async function (pi: ExtensionAPI) {
 		},
 		described.ok ? undefined : described.reason,
 	);
-	process.once("exit", () => core.killNow());
+	const onExit = () => core.killNow();
+	process.once("exit", onExit);
 	const link = core.link;
 
 	function contextFor(token: unknown): ExtensionContext {
@@ -616,6 +618,7 @@ export default async function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async () => {
+		process.off("exit", onExit);
 		shuttingDown = true;
 		if (inFlight === 0) {
 			core.stop();
