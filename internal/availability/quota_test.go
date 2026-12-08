@@ -224,6 +224,13 @@ func TestGuardrails_ScoutHTTPSHosts(t *testing.T) {
 	}
 }
 
+func TestDefaultDoerHasBackstopTimeout(t *testing.T) {
+	client, ok := DefaultDoer().(*http.Client)
+	if !ok || client.Timeout != defaultHTTPTimeout || client.CheckRedirect == nil {
+		t.Fatalf("DefaultDoer() = %+v, want an http.Client with a %s timeout that still blocks redirects", client, defaultHTTPTimeout)
+	}
+}
+
 func TestScoutAvailabilityHTTPStatusesAndRedirects(t *testing.T) {
 	redirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

@@ -16,6 +16,7 @@ const (
 	MinimumHeadroom    = 5
 	ScoutHTTPTimeout   = 4 * time.Second
 	GeminiQuotaTimeout = 6 * time.Second
+	defaultHTTPTimeout = 60 * time.Second
 	maxQuotaBodyBytes  = 1 << 20
 )
 
@@ -122,6 +123,7 @@ var errRedirectBlocked = errors.New("redirects disallowed")
 
 func DefaultDoer() Doer {
 	return &http.Client{
+		Timeout: defaultHTTPTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return errRedirectBlocked
 		},
