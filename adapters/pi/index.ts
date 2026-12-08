@@ -234,10 +234,6 @@ class Core {
 		child.once("close", () => clearTimeout(timer));
 	}
 
-	killNow(): void {
-		this.child?.kill("SIGTERM");
-	}
-
 	fail(reason: string): void {
 		if (this.down) return;
 		this.failure = reason;
@@ -250,6 +246,8 @@ class Core {
 		this.intentional = false;
 		const child = spawn(this.binary, ["serve"], { stdio: ["pipe", "pipe", "pipe"] });
 		this.child = child;
+		const onExit = () => child.kill("SIGTERM");
+		process.once("exit", onExit);
 		child.stdout.setEncoding("utf8");
 		let buffer = "";
 		child.stdout.on("data", (chunk: string) => {
@@ -267,6 +265,7 @@ class Core {
 		child.stdin.on("error", () => undefined);
 		child.on("error", (error) => this.fail(`could not start "${this.binary} serve": ${error.message}`));
 		child.on("close", (code, signal) => {
+			process.off("exit", onExit);
 			this.child = undefined;
 			if (this.intentional) {
 				this.link.fail(new Error(stoppedPrefix + "stopped"));
@@ -400,8 +399,6 @@ export default async function (pi: ExtensionAPI) {
 		},
 		described.ok ? undefined : described.reason,
 	);
-	const onExit = () => core.killNow();
-	process.once("exit", onExit);
 	const link = core.link;
 
 	function contextFor(token: unknown): ExtensionContext {
@@ -618,7 +615,6 @@ export default async function (pi: ExtensionAPI) {
 	});
 
 	pi.on("session_shutdown", async () => {
-		process.off("exit", onExit);
 		shuttingDown = true;
 		if (inFlight === 0) {
 			core.stop();
