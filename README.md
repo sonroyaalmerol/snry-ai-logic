@@ -29,9 +29,11 @@ ids the original extensions used (see [Model configuration](#model-configuration
 | `compaction/` | `BeforeCompact`: automatic compaction is cancelled inside a stage session; a manual `/compact` is summarized by the configured dedicated compaction models (default `zai/glm-5.3-flash`, then `zai/glm-5.4`), never by the primary model. |
 | `engine/` | Composes everything behind one `Engine`: event handlers (`OnSessionStart`, `OnInput`, `OnToolCall`, `OnAgentEnd`, `OnAgentSettled`, `OnBeforeCompact`), `Execute` for the five tools, `RunCommand` for the eight commands, and `Describe(models)` with the JSON Schemas and descriptions rendered from the model configuration. |
 | `rpc/` | NDJSON JSON-RPC 2.0 `Conn`, the `Server` the adapter calls, and `RemoteHost`, which implements `ports.Host` by calling back into the adapter. `rpc/rpctest` is a Go fake adapter for tests. |
-| `cmd/snry-mwp/` | The binary: `serve`, `describe [--agent-dir DIR]`, `scout files`, `scout search`, `scout read`, `router import`, `router refresh`, `version`. |
+| `cmd/snry-mwp/` | The binary: `serve`, `describe [--agent-dir DIR]`, `scout files`, `scout search`, `scout read`, `router import`, `router refresh`, `install [target]`, `uninstall [target]`, `version`. |
+| `install/` | The installer behind `install` and `uninstall`: the `Target` interface (`Name`, `Resolve`, `Plan`) and the registry in `registry.go`, the pi target in `pi.go`, the plan/apply/prune engine and the manifest in `install.go` and `manifest.go`, the default prefix in `env.go`. Harness-independent; pi is the only target. |
 | `adapters/pi/` | The Pi adapter: `index.ts` (events, tools, commands, host callbacks; runs `snry-mwp describe --agent-dir <agentDir>` once at load), `scout.ts` (the three scout tools for spawned scout processes), `bin.ts` (binary lookup), `package.json`, tests. |
 | `workflows/mwp/` | The stage contracts: `CONTEXT.md`, `stages/*/CONTEXT.md`, `workers/{discover,review}.md`. They name no models. |
+| `assets.go` | The root package `snrymwp`: embeds `workflows/mwp/` and the four `adapters/pi/` files so `install` needs no checkout. |
 
 ## How a run goes
 
@@ -76,7 +78,7 @@ Tests use `ports/portstest`.
 
 ## Binary and RPC
 
-Build once:
+Build once (`task build` does the same and stamps `version` with `git describe`):
 
 ```bash
 go build -o bin/snry-mwp ./cmd/snry-mwp
@@ -103,7 +105,9 @@ same from local files. Both keep the `prices` already in the snapshot and exit 1
 without writing on bad input.
 
 The adapter finds the binary through `SNRY_MWP_BIN`, then `../../bin/snry-mwp`
-relative to `adapters/pi/`, then `snry-mwp` on `PATH`.
+relative to the real path of `adapters/pi/bin.ts` (so the extension directory may
+be a symlink, as `snry-mwp install` makes it), then relative to its imported URL,
+then `snry-mwp` on `PATH`.
 
 ### Methods
 
@@ -174,35 +178,85 @@ the reason) or the core process exits, the adapter notifies once, blocks
 `tool_call` in sessions that carry an `mwp-stage` entry, passes `input` through,
 cancels compaction, and never respawns the core until Pi restarts or reloads.
 
-## Install into a chosen directory
+## Installation
 
-The three pieces can live anywhere; `bin/` and `adapters/pi/` only need to keep
-their relative layout for the default binary lookup.
+`snry-mwp install` copies the running binary and the embedded Pi adapter into a
+prefix, links the adapter into Pi's agent directory as the `snry-mwp-pi` extension and
+copies the workflow contracts there. It records what it wrote in
+`<prefix>/manifest.json`, so running it again upgrades in place and `snry-mwp
+uninstall` removes exactly that, keeping `runs/` and `mwp-models.json`.
+
+From a release archive (linux and darwin, amd64 and arm64):
 
 ```bash
-DEST=~/.local/share/snry-mwp
-cd ~/snry-ai-logic
-mkdir -p "$DEST/bin" "$DEST/adapters"
-go build -o "$DEST/bin/snry-mwp" ./cmd/snry-mwp
-cp -r adapters/pi "$DEST/adapters/pi"
+tar -xzf snry-mwp_<version>_linux_amd64.tar.gz
+./snry-mwp install
 ```
 
-- Binary: `$DEST/bin/snry-mwp`, found by the adapter as described above, or set
-  `SNRY_MWP_BIN`.
-- Adapter: `$DEST/adapters/pi` is a Pi package (`package.json` with a
-  `pi.extensions` manifest). Pi loads it from a `packages` entry (`pi install
-  "$DEST/adapters/pi"`) or from a directory `<agentDir>/extensions/snry-mwp-pi`
-  that links to it.
-- Contracts: the core reads `<agentDir>/workflows/mwp/stages/*/CONTEXT.md` (named in
-  every kickoff) and `<agentDir>/workflows/mwp/workers/{discover,review}.md`
-  (embedded in staged worker prompts). Copy this repo's `workflows/mwp/` there:
-  `cp -r workflows/mwp/{CONTEXT.md,stages,workers} <agentDir>/workflows/mwp/`.
-- Models: optional `<agentDir>/mwp-models.json`. Without it the defaults apply, the
-  models the original extensions hardcoded; see
-  [Model configuration](#model-configuration).
+With Go installed:
 
-`<agentDir>` is Pi's agent directory (`PI_CODING_AGENT_DIR`, default `~/.pi/agent`),
-passed by the adapter in `init` and given to `describe --agent-dir`.
+```bash
+go install github.com/sonroyaalmerol/snry-ai-logic/cmd/snry-mwp@latest
+snry-mwp install
+```
+
+From a checkout (needs [Task](https://taskfile.dev), or build by hand):
+
+```bash
+task install
+go build -o bin/snry-mwp ./cmd/snry-mwp && bin/snry-mwp install
+```
+
+The command takes at most one target, `pi` by default, and these flags. A usage error
+or an unknown target exits 2; a conflict or a failed action exits 1.
+
+| Flag | Effect |
+|---|---|
+| `--prefix DIR` | Where the binary and the adapter live. Default `$XDG_DATA_HOME/snry-mwp`, else `~/.local/share/snry-mwp`. |
+| `--agent-dir DIR` | Pi's agent directory, which the adapter passes in `init` and to `describe --agent-dir`. Default `$PI_CODING_AGENT_DIR`, else `~/.pi/agent`. |
+| `--force` | Replace an `extensions/snry-mwp-pi` link that points elsewhere, or a directory holding nothing but adapter files. A directory with other files is never touched. |
+| `--dry-run` | Print the actions without writing anything or touching the manifest. |
+| `--write-models` | Seed `<agentDir>/mwp-models.json` with the defaults when it is absent. An existing file is kept. |
+
+Resulting layout:
+
+```
+<prefix>/bin/snry-mwp
+<prefix>/adapters/pi/{index.ts,scout.ts,bin.ts,package.json}
+<prefix>/manifest.json
+<agentDir>/extensions/snry-mwp-pi -> <prefix>/adapters/pi
+<agentDir>/workflows/mwp/{CONTEXT.md,stages/*/CONTEXT.md,workers/{discover,review}.md}
+```
+
+Pi discovers the extension through the link (an `extensions/*/package.json` with a
+`pi.extensions` field) and the adapter finds the binary through the resolved link;
+`SNRY_MWP_BIN` still overrides the lookup. Models are optional: without
+`<agentDir>/mwp-models.json` the defaults apply, see
+[Model configuration](#model-configuration). To run straight from a checkout instead,
+see [Manual installation](#manual-installation).
+
+### Upgrading
+
+Run `install` again with the same prefix, then restart Pi or `/reload`. The binary,
+the adapter and the contracts are overwritten, and a contract that a newer release no
+longer ships is pruned; preview with `--dry-run`. An extension link made by hand to a
+checkout conflicts with `install`; pass `--force` to relink it into the prefix.
+
+### Uninstalling
+
+`snry-mwp uninstall [target]` takes `--prefix`, `--agent-dir` and `--dry-run`. It
+removes the link, the contracts, the adapter, the binary and the prefix once no other
+target is recorded. It keeps `<agentDir>/workflows/mwp/runs/` and
+`<agentDir>/mwp-models.json`.
+
+### Targets
+
+A target is a harness. It implements `install.Target` (`install/registry.go`):
+`Name`; `Resolve`, which derives the harness's agent directory from `Env`; and
+`Plan`, which lists the files and links to write. `Targets()` is the registry; pi
+(`install/pi.go`) is its only entry. Adding a harness is a new file in `install/`
+plus an entry in `Targets()`: the prefix, the manifest, the pruning and the
+`install`/`uninstall` commands are shared.
 
 ## Model configuration
 
@@ -342,8 +396,8 @@ go test ./...
 The Go tests use temporary agent and project directories, the fake host, an
 `httptest` quota server and a scripted runner, plus real `git` and `sh` where process
 behavior matters. The `engine` tests copy the contracts from `workflows/mwp`. Custom model configurations are covered by the tests in `modelconfig`,
-`routing`, `compaction`, `workflow`, `worker`, `engine`, `rpc` and `cmd/snry-mwp`.
-They need no network, no `pi`, no `agy` and no provider credentials.
+`routing`, `compaction`, `workflow`, `worker`, `engine`, `rpc`, `cmd/snry-mwp` and
+`install`. They need no network, no `pi`, no `agy` and no provider credentials.
 
 ```bash
 node adapters/pi/tests/smoke.mjs
@@ -367,10 +421,10 @@ adapter, binary and contracts, and takes `<agentDir>/auth.json` and
 `MWP_TEST_COMPACTION=1`, `MWP_TEST_FULL_FOLLOWUP=1` and `MWP_EXPECT_IMPLEMENTER`
 select the scenarios. It was not run as part of the port.
 
-## Installation
+## Manual installation
 
-The adapter is installed as an extension directory linked to this checkout, and the
-contracts under `~/.pi/agent/workflows/mwp` are copies of `workflows/mwp/`:
+Without `snry-mwp install`, link the adapter from this checkout and copy the
+contracts (the same files `install` embeds):
 
 ```bash
 go build -o bin/snry-mwp ./cmd/snry-mwp
@@ -379,12 +433,31 @@ cp -r ~/snry-ai-logic/workflows/mwp/{CONTEXT.md,stages,workers} ~/.pi/agent/work
 ```
 
 `pi install ~/snry-ai-logic/adapters/pi` works as well and records the package in
-`~/.pi/agent/settings.json`. If the binary is not at `bin/snry-mwp` next to the
-adapter, export `SNRY_MWP_BIN`. Write `~/.pi/agent/mwp-models.json` only to change the
-default models. After changing the contracts here, copy them again; running Pi
-sessions pick up adapter changes on restart or `/reload`.
+`~/.pi/agent/settings.json`. To keep the checkout out of Pi's path, copy the pieces
+into any directory instead, keeping `bin/` next to `adapters/pi/` for the default
+binary lookup, and link the copy:
+
+```bash
+DEST=~/.local/share/snry-mwp
+mkdir -p "$DEST/bin" "$DEST/adapters"
+cp bin/snry-mwp "$DEST/bin/"
+cp -r adapters/pi "$DEST/adapters/pi"
+ln -s "$DEST/adapters/pi" ~/.pi/agent/extensions/snry-mwp-pi
+cp -r workflows/mwp/{CONTEXT.md,stages,workers} ~/.pi/agent/workflows/mwp/
+```
+
+If the binary is not at `bin/snry-mwp` next to the adapter, export `SNRY_MWP_BIN`.
+Write `~/.pi/agent/mwp-models.json` only to change the default models. After changing
+the contracts here, copy them again; running Pi sessions pick up adapter changes on
+restart or `/reload`. A manual link is not recorded in the manifest: `snry-mwp
+install --force` replaces it with a link into the prefix, and a manual installation
+is removed by hand (see [Rollback](#rollback)).
 
 ## Rollback
+
+`snry-mwp uninstall` removes what `install` recorded: the link, the contracts, the
+binary and the prefix, keeping `runs/` and `mwp-models.json`. A manual installation
+is undone by hand:
 
 ```bash
 rm ~/.pi/agent/extensions/snry-mwp-pi        # or: pi remove ~/snry-ai-logic/adapters/pi
