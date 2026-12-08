@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -198,6 +199,20 @@ func TestServeAnswersInitPipedBeforeEOF(t *testing.T) {
 	want := fmt.Sprintf("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocol\":%d,\"version\":%q}}\n", rpc.Protocol, version)
 	if got.Code != exitOK || got.Stdout != want || got.Stderr != "" {
 		t.Fatalf("snry-mwp serve = %+v, want exit %d, stdout %q and no stderr", got, exitOK, want)
+	}
+}
+
+func TestServeStopsCleanlyOnSIGTERM(t *testing.T) {
+	p := startServe(t, build(t))
+	ctx, cancel := context.WithTimeout(context.Background(), rpcTimeout)
+	defer cancel()
+	rpctest.Call[rpc.InitResult](t, p.conn, ctx, rpc.MethodInit, rpc.InitParams{AgentDir: t.TempDir()})
+	must(t, p.cmd.Process.Signal(syscall.SIGTERM))
+	if err := p.wait(); err != nil {
+		t.Fatalf("serve did not exit cleanly on SIGTERM: %v\n%s", err, p.stderr.String())
+	}
+	if p.stderr.Len() != 0 {
+		t.Fatalf("serve wrote to stderr: %s", p.stderr.String())
 	}
 }
 

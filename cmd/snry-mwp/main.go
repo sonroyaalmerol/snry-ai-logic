@@ -347,9 +347,11 @@ func describe(agentDir string, stdout, stderr io.Writer) int {
 }
 
 func serve(stdin io.Reader, stdout, stderr io.Writer) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	conn := rpc.NewConn(stdin, stdout)
 	rpc.NewServer(conn, rpc.WithVersion(version))
-	if err := conn.Serve(context.Background()); err != nil {
+	if err := conn.Serve(ctx); err != nil && ctx.Err() == nil {
 		return fail(stderr, err)
 	}
 	return exitOK
