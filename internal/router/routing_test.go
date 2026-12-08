@@ -1,4 +1,4 @@
-package routing
+package router
 
 import (
 	"context"
@@ -16,7 +16,6 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 )
 
 func TestGuardrails_ImplementersAndPrompt(t *testing.T) {
@@ -257,11 +256,11 @@ func TestPickImplementerFollowsConfigOrder(t *testing.T) {
 	}
 }
 
-func rankStub(ranked []string, notes ...string) func(context.Context, string, string, []string) router.Decision {
-	return func(_ context.Context, stage, prompt string, keys []string) router.Decision {
-		decision := router.Decision{Notes: notes, Source: "stub"}
+func rankStub(ranked []string, notes ...string) func(context.Context, string, string, []string) Decision {
+	return func(_ context.Context, stage, prompt string, keys []string) Decision {
+		decision := Decision{Notes: notes, Source: "stub"}
 		for _, key := range ranked {
-			decision.Ranked = append(decision.Ranked, router.Scored{Key: key})
+			decision.Ranked = append(decision.Ranked, Scored{Key: key})
 		}
 		if stage != "" || prompt != "" {
 			decision.Notes = append(decision.Notes, fmt.Sprintf("stub saw %q %q %v", stage, prompt, keys))
@@ -293,12 +292,12 @@ func TestGuardrails_PickImplementerFollowsTheRouter(t *testing.T) {
 	cfg := modelconfig.Default()
 	var seen []string
 	var seenStage, seenPrompt string
-	routerFn := func(_ context.Context, stage, prompt string, keys []string) router.Decision {
+	routerFn := func(_ context.Context, stage, prompt string, keys []string) Decision {
 		seenStage, seenPrompt, seen = stage, prompt, keys
-		return router.Decision{
+		return Decision{
 			Source: "stub",
 			Notes:  []string{"router[stub]: opencode-go/deepseek-v4.1-flash U=0.90 | zai/glm-5.4 U=0.80"},
-			Ranked: []router.Scored{{Key: "opencode-go/deepseek-v4.1-flash", U: 0.9}, {Key: "ollama-cloud/kimi-k2.7-code", U: 0.7}, {Key: "zai/glm-5.4", U: 0.5}},
+			Ranked: []Scored{{Key: "opencode-go/deepseek-v4.1-flash", U: 0.9}, {Key: "ollama-cloud/kimi-k2.7-code", U: 0.7}, {Key: "zai/glm-5.4", U: 0.5}},
 		}
 	}
 	res, err := PickImplementerWith(ctx, cfg, env.models, env.doer, env.endpoints, nil, geminiReady, PickOptions{Stage: "execute", Prompt: "Fix the parser", Router: routerFn})

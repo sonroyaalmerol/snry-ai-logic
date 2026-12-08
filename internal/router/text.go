@@ -1,4 +1,4 @@
-package routing
+package router
 
 const (
 	DetailGeminiCheckUnavailable = "Gemini quota check unavailable"

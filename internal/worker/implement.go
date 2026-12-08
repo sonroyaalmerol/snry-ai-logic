@@ -13,7 +13,6 @@ import (
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/routing"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
@@ -207,14 +206,14 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	}
 	skipped := w.skipSet()
 	cfg := w.deps.Config.models()
-	prompt := routing.ImplementerPrompt(string(taskBytes), plan, params.Prompt)
-	pick := routing.PickOptions{}
+	prompt := router.ImplementerPrompt(string(taskBytes), plan, params.Prompt)
+	pick := router.PickOptions{}
 	var routed routeTask
 	var decision router.Decision
 	if w.deps.routingEnabled() {
 		brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
 		routed = w.deps.routeTask(params.RunID, RouterStageExecute, brief, cfg.Implementers)
-		pick = routing.PickOptions{
+		pick = router.PickOptions{
 			Stage:  RouterStageExecute,
 			Prompt: brief,
 			Demote: routed.exclude,
@@ -224,7 +223,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			},
 		}
 	}
-	choice, err := routing.PickImplementerWith(ctx, cfg, host.Models(), w.deps.Doer, w.deps.Endpoints, skipped, w.geminiCheck, pick)
+	choice, err := router.PickImplementerWith(ctx, cfg, host.Models(), w.deps.Doer, w.deps.Endpoints, skipped, w.geminiCheck, pick)
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -271,10 +270,10 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	}
 	if !result.OK {
 		if ctx.Err() == nil && !result.Killed && implementerQuotaRe.MatchString(result.Error) {
-			w.skipProvider(routing.ProviderOf(model))
+			w.skipProvider(router.ProviderOf(model))
 		}
 		next := ""
-		if w.skipSet()[routing.ProviderOf(model)] {
+		if w.skipSet()[router.ProviderOf(model)] {
 			next = ProviderSkippedNote
 		}
 		return ToolResult{

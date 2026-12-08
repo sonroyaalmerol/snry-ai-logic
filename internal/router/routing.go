@@ -1,4 +1,4 @@
-package routing
+package router
 
 import (
 	"context"
@@ -8,13 +8,7 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
-	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 )
-
-func ProviderOf(key string) string {
-	provider, _, _ := strings.Cut(key, "/")
-	return provider
-}
 
 func ImplementerPrompt(task, plan, instructions string) string {
 	parts := []string{
@@ -39,7 +33,7 @@ type ImplementerChoice struct {
 type PickOptions struct {
 	Stage  string
 	Prompt string
-	Router func(ctx context.Context, stage, prompt string, keys []string) router.Decision
+	Router func(ctx context.Context, stage, prompt string, keys []string) Decision
 	Demote map[string]bool
 }
 
@@ -81,7 +75,7 @@ func PickImplementerWith(
 	}
 	if opts.Router != nil {
 		decision := opts.Router(ctx, opts.Stage, opts.Prompt, order)
-		order = router.ApplyOrder(order, decision, opts.Demote)
+		order = ApplyOrder(order, decision, opts.Demote)
 		merged := make([]string, 0, len(decision.Notes)+len(notes))
 		merged = append(merged, decision.Notes...)
 		notes = append(merged, notes...)
