@@ -49,6 +49,12 @@ func newRemoteHost(conn *Conn) *RemoteHost {
 	return &RemoteHost{conn: conn, setups: map[string]func(sessionID string) error{}}
 }
 
+var remoteCallTimeout = 30 * time.Second
+
+func bounded(conn *Conn) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(conn.Context(), remoteCallTimeout)
+}
+
 func (h *RemoteHost) UI() ports.UI           { return &remoteUI{h} }
 func (h *RemoteHost) Session() ports.Session { return &remoteSession{h} }
 func (h *RemoteHost) Models() ports.Models   { return &remoteModels{h} }
@@ -168,15 +174,21 @@ type remoteUI struct {
 var _ ports.UI = (*remoteUI)(nil)
 
 func (u *remoteUI) Notify(level, msg string) {
-	_ = u.call(u.conn.Context(), MethodUINotify, &UINotifyParams{Level: level, Message: msg}, nil)
+	ctx, cancel := bounded(u.conn)
+	defer cancel()
+	_ = u.call(ctx, MethodUINotify, &UINotifyParams{Level: level, Message: msg}, nil)
 }
 
 func (u *remoteUI) SetStatus(key, text string) {
-	_ = u.call(u.conn.Context(), MethodUISetStatus, &UISetStatusParams{Key: key, Text: text}, nil)
+	ctx, cancel := bounded(u.conn)
+	defer cancel()
+	_ = u.call(ctx, MethodUISetStatus, &UISetStatusParams{Key: key, Text: text}, nil)
 }
 
 func (u *remoteUI) SetWidget(key string, lines []string) {
-	_ = u.call(u.conn.Context(), MethodUISetWidget, &UISetWidgetParams{Key: key, Lines: lines}, nil)
+	ctx, cancel := bounded(u.conn)
+	defer cancel()
+	_ = u.call(ctx, MethodUISetWidget, &UISetWidgetParams{Key: key, Lines: lines}, nil)
 }
 
 func (u *remoteUI) Select(ctx context.Context, title string, options []string) (string, bool) {
@@ -193,7 +205,9 @@ func (u *remoteUI) Editor(ctx context.Context, title, content string) {
 
 func (u *remoteUI) HasUI() bool {
 	var has bool
-	if err := u.call(u.conn.Context(), MethodUIHasUI, &CtxField{}, &has); err != nil {
+	ctx, cancel := bounded(u.conn)
+	defer cancel()
+	if err := u.call(ctx, MethodUIHasUI, &CtxField{}, &has); err != nil {
 		return false
 	}
 	return has
@@ -235,19 +249,25 @@ var _ ports.Session = (*remoteSession)(nil)
 
 func (s *remoteSession) SessionID() string {
 	var id string
-	_ = s.call(s.conn.Context(), MethodSessionSessionID, &CtxField{}, &id)
+	ctx, cancel := bounded(s.conn)
+	defer cancel()
+	_ = s.call(ctx, MethodSessionSessionID, &CtxField{}, &id)
 	return id
 }
 
 func (s *remoteSession) Cwd() string {
 	var dir string
-	_ = s.call(s.conn.Context(), MethodSessionCwd, &CtxField{}, &dir)
+	ctx, cancel := bounded(s.conn)
+	defer cancel()
+	_ = s.call(ctx, MethodSessionCwd, &CtxField{}, &dir)
 	return dir
 }
 
 func (s *remoteSession) IsIdle() bool {
 	var idle bool
-	_ = s.call(s.conn.Context(), MethodSessionIsIdle, &CtxField{}, &idle)
+	ctx, cancel := bounded(s.conn)
+	defer cancel()
+	_ = s.call(ctx, MethodSessionIsIdle, &CtxField{}, &idle)
 	return idle
 }
 
@@ -257,13 +277,17 @@ func (s *remoteSession) WaitForIdle(ctx context.Context) error {
 
 func (s *remoteSession) CustomEntries(customType string) []json.RawMessage {
 	var entries []json.RawMessage
-	_ = s.call(s.conn.Context(), MethodSessionCustomEntries, &SessionCustomEntriesParams{Type: customType}, &entries)
+	ctx, cancel := bounded(s.conn)
+	defer cancel()
+	_ = s.call(ctx, MethodSessionCustomEntries, &SessionCustomEntriesParams{Type: customType}, &entries)
 	return entries
 }
 
 func (s *remoteSession) LastAssistantStop() string {
 	var stop string
-	_ = s.call(s.conn.Context(), MethodSessionLastStop, &CtxField{}, &stop)
+	ctx, cancel := bounded(s.conn)
+	defer cancel()
+	_ = s.call(ctx, MethodSessionLastStop, &CtxField{}, &stop)
 	return stop
 }
 
@@ -272,11 +296,15 @@ func (s *remoteSession) AppendEntry(customType string, data any) {
 	if err != nil {
 		raw = []byte("null")
 	}
-	_ = s.call(s.conn.Context(), MethodSessionAppendEntry, &SessionAppendEntryParams{Type: customType, Data: raw}, nil)
+	ctx, cancel := bounded(s.conn)
+	defer cancel()
+	_ = s.call(ctx, MethodSessionAppendEntry, &SessionAppendEntryParams{Type: customType, Data: raw}, nil)
 }
 
 func (s *remoteSession) SendUserMessage(text string, opts ports.SendOpts) {
-	_ = s.call(s.conn.Context(), MethodSessionSendMessage, &SessionSendMessageParams{Text: text, Opts: opts}, nil)
+	ctx, cancel := bounded(s.conn)
+	defer cancel()
+	_ = s.call(ctx, MethodSessionSendMessage, &SessionSendMessageParams{Text: text, Opts: opts}, nil)
 }
 
 func (s *remoteSession) NewSession(ctx context.Context, spec ports.NewSessionSpec) (bool, error) {
@@ -346,7 +374,9 @@ var _ ports.ModelClassifier = (*remoteModels)(nil)
 
 func (m *remoteModels) Current() *ports.Current {
 	var cur *ports.Current
-	if err := m.call(m.conn.Context(), MethodModelsCurrent, &CtxField{}, &cur); err != nil {
+	ctx, cancel := bounded(m.conn)
+	defer cancel()
+	if err := m.call(ctx, MethodModelsCurrent, &CtxField{}, &cur); err != nil {
 		return nil
 	}
 	return cur
@@ -354,7 +384,9 @@ func (m *remoteModels) Current() *ports.Current {
 
 func (m *remoteModels) Find(provider, id string) (ports.ModelRef, bool) {
 	var res ModelsFindResult
-	if err := m.call(m.conn.Context(), MethodModelsFind, &ModelsFindParams{Provider: provider, ID: id}, &res); err != nil {
+	ctx, cancel := bounded(m.conn)
+	defer cancel()
+	if err := m.call(ctx, MethodModelsFind, &ModelsFindParams{Provider: provider, ID: id}, &res); err != nil {
 		return ports.ModelRef{}, false
 	}
 	return res.Model, res.OK
@@ -362,7 +394,9 @@ func (m *remoteModels) Find(provider, id string) (ports.ModelRef, bool) {
 
 func (m *remoteModels) Info(provider, id string) (ports.ModelInfo, bool) {
 	var res ModelsInfoResult
-	if err := m.call(m.conn.Context(), MethodModelsInfo, &ModelsFindParams{Provider: provider, ID: id}, &res); err != nil {
+	ctx, cancel := bounded(m.conn)
+	defer cancel()
+	if err := m.call(ctx, MethodModelsInfo, &ModelsFindParams{Provider: provider, ID: id}, &res); err != nil {
 		return ports.ModelInfo{}, false
 	}
 	return res.Info, res.OK
@@ -370,14 +404,18 @@ func (m *remoteModels) Info(provider, id string) (ports.ModelInfo, bool) {
 
 func (m *remoteModels) SetModel(model ports.ModelRef) bool {
 	var ok bool
-	if err := m.call(m.conn.Context(), MethodModelsSetModel, &ModelsSetModelParams{Model: model}, &ok); err != nil {
+	ctx, cancel := bounded(m.conn)
+	defer cancel()
+	if err := m.call(ctx, MethodModelsSetModel, &ModelsSetModelParams{Model: model}, &ok); err != nil {
 		return false
 	}
 	return ok
 }
 
 func (m *remoteModels) SetThinking(level string) {
-	_ = m.call(m.conn.Context(), MethodModelsSetThinking, &ModelsSetThinkingParams{Level: level}, nil)
+	ctx, cancel := bounded(m.conn)
+	defer cancel()
+	_ = m.call(ctx, MethodModelsSetThinking, &ModelsSetThinkingParams{Level: level}, nil)
 }
 
 func (m *remoteModels) APIKey(ctx context.Context, provider string) (string, error) {
@@ -390,7 +428,9 @@ func (m *remoteModels) APIKey(ctx context.Context, provider string) (string, err
 
 func (m *remoteModels) Available() []ports.ModelRef {
 	var models []ports.ModelRef
-	_ = m.call(m.conn.Context(), MethodModelsAvailable, &CtxField{}, &models)
+	ctx, cancel := bounded(m.conn)
+	defer cancel()
+	_ = m.call(ctx, MethodModelsAvailable, &CtxField{}, &models)
 	return models
 }
 
@@ -423,18 +463,24 @@ var _ ports.Tools = (*remoteTools)(nil)
 
 func (t *remoteTools) All() []string {
 	var names []string
-	_ = t.call(t.conn.Context(), MethodToolsAll, &CtxField{}, &names)
+	ctx, cancel := bounded(t.conn)
+	defer cancel()
+	_ = t.call(ctx, MethodToolsAll, &CtxField{}, &names)
 	return names
 }
 
 func (t *remoteTools) Active() []string {
 	var names []string
-	_ = t.call(t.conn.Context(), MethodToolsActive, &CtxField{}, &names)
+	ctx, cancel := bounded(t.conn)
+	defer cancel()
+	_ = t.call(ctx, MethodToolsActive, &CtxField{}, &names)
 	return names
 }
 
 func (t *remoteTools) SetActive(names []string) {
-	_ = t.call(t.conn.Context(), MethodToolsSetActive, &ToolsSetActiveParams{Names: names}, nil)
+	ctx, cancel := bounded(t.conn)
+	defer cancel()
+	_ = t.call(ctx, MethodToolsSetActive, &ToolsSetActiveParams{Names: names}, nil)
 }
 
 type remoteEnv struct {
@@ -445,13 +491,17 @@ var _ ports.Env = (*remoteEnv)(nil)
 
 func (e *remoteEnv) AgentDir() string {
 	var dir string
-	_ = e.call(e.conn.Context(), MethodEnvAgentDir, &CtxField{}, &dir)
+	ctx, cancel := bounded(e.conn)
+	defer cancel()
+	_ = e.call(ctx, MethodEnvAgentDir, &CtxField{}, &dir)
 	return dir
 }
 
 func (e *remoteEnv) Now() time.Time {
 	var millis int64
-	if err := e.call(e.conn.Context(), MethodEnvNow, &CtxField{}, &millis); err != nil {
+	ctx, cancel := bounded(e.conn)
+	defer cancel()
+	if err := e.call(ctx, MethodEnvNow, &CtxField{}, &millis); err != nil {
 		return time.Now()
 	}
 	return time.UnixMilli(millis)
@@ -459,7 +509,9 @@ func (e *remoteEnv) Now() time.Time {
 
 func (e *remoteEnv) NewID() string {
 	var id string
-	if err := e.call(e.conn.Context(), MethodEnvNewID, &CtxField{}, &id); err != nil {
+	ctx, cancel := bounded(e.conn)
+	defer cancel()
+	if err := e.call(ctx, MethodEnvNewID, &CtxField{}, &id); err != nil {
 		return newID()
 	}
 	return id
