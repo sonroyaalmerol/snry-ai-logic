@@ -1,0 +1,33 @@
+version: '3'
+
+vars:
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo dev
+
+tasks:
+  build:
+    desc: Build bin/snry-mwp stamped with the git describe version
+    cmds:
+      - go build -ldflags "-X main.version={{.VERSION}}" -o bin/snry-mwp ./cmd/snry-mwp
+
+  test:
+    desc: Run go vet and go test
+    cmds:
+      - go vet ./...
+      - go test ./...
+
+  install:
+    desc: Build, then install for the pi target (flags after --, e.g. task install -- --dry-run)
+    deps: [build]
+    cmds:
+      - ./bin/snry-mwp install {{.CLI_ARGS}}
+
+  uninstall:
+    desc: Remove what install recorded (flags after --, e.g. task uninstall -- --dry-run)
+    cmds:
+      - ./bin/snry-mwp uninstall {{.CLI_ARGS}}
+
+  release:snapshot:
+    desc: Build the release archives and checksums without publishing
+    cmds:
+      - goreleaser release --snapshot --clean

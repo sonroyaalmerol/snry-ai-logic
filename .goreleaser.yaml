@@ -1,0 +1,30 @@
+version: 2
+
+project_name: snry-mwp
+
+builds:
+  - id: snry-mwp
+    main: ./cmd/snry-mwp
+    binary: snry-mwp
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - formats:
+      - tar.gz
+    files:
+      - README.md
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
