@@ -232,13 +232,6 @@ func (c Config) scoutExtension(agentDir string) string {
 	return filepath.Join(agentDir, "extensions", "agy-worker", "scout.ts")
 }
 
-func (c Config) ollamaExtension(agentDir string) string {
-	if c.OllamaExtension != "" {
-		return c.OllamaExtension
-	}
-	return filepath.Join(agentDir, "git", "github.com", "fgrehm", "pi-ollama-cloud", "index.ts")
-}
-
 func providerExtension(model, extension string) []string {
 	if strings.HasPrefix(model, "ollama-cloud/") {
 		return []string{"--extension", extension}
