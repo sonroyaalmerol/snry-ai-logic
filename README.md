@@ -118,7 +118,11 @@ Provider credentials stay in Pi's environment or `auth.json`. Never put them in
 The router classifies each model id into a family, an open-weight flag and a tier
 (`light`, `standard`, `frontier`) from the id alone: Pi exposes only cost and context
 window, quota providers use shadow prices, and the LiveBench parser keeps numerical
-scores without license or organization metadata. Known proprietary families are
+scores without license or organization metadata. A quota provider's shadow price is
+scaled by the model's list price relative to the median listed quota candidate, taken
+from the model itself or, when its provider lists it free (e.g. `ollama-cloud`), from
+the same model id on another provider, so premium models burn quota at a higher
+cost. Known proprietary families are
 `claude`, `gpt`, the `o[134]` series, `gemini`, `grok`, `mistral-large` (except
 `mistral-large-4`)/`mistral-medium`/`magistral-medium`/`codestral`, proprietary `qwen`
 (`qwen-max`, `qwen*-max`, `qwen-plus`, `qwen-turbo`), `muse` (`muse-spark`, `muse-*`

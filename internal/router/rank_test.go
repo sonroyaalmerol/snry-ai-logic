@@ -312,6 +312,33 @@ func TestRankQuotaShadowPriceRisesWithUtilization(t *testing.T) {
 	}
 }
 
+func TestRankQuotaCostScalesWithListPrice(t *testing.T) {
+	cfg := testRouter()
+	cfg.Floor = map[string]float64{modelconfig.DefaultStage: 0}
+	snap := testSnapshot()
+	snap.Models["kimi-k3.1-pro"], snap.Models["glm-5.4"] = uniform(80), uniform(78)
+	est := Estimate{InTokens: 1000, OutTokens: 1000}
+	dist := map[string]float64{"coding": 1}
+	kimi := Candidate{Key: "ollama-cloud/kimi-k3.1-pro", HasQuota: true, QuotaUtil: 0.2}
+	glm := Candidate{Key: "ollama-cloud/glm-5.4", HasQuota: true, QuotaUtil: 0.2}
+
+	unpriced := Rank(cfg, snap, "discover", dist, []Candidate{kimi, glm}, est)
+	assertOrder(t, unpriced, "ollama-cloud/kimi-k3.1-pro", "ollama-cloud/glm-5.4")
+	if !near(unpriced[0].C, unpriced[1].C) {
+		t.Fatalf("without list prices quota cost must not depend on the model: %+v", unpriced)
+	}
+
+	cands := []Candidate{kimi, glm, priced("zai/kimi-k3.1-pro", 2, 10), priced("zai/glm-5.4", 1.4, 4.4)}
+	ranked := Rank(cfg, snap, "discover", dist, cands, est)
+	k, g := byKey(ranked, "ollama-cloud/kimi-k3.1-pro"), byKey(ranked, "ollama-cloud/glm-5.4")
+	if !(k.C > g.C) || !near(k.C/g.C, 12/5.8) {
+		t.Fatalf("quota cost must scale with the sibling list price: kimi %+v glm %+v", k, g)
+	}
+	if !(g.U > k.U) {
+		t.Fatalf("a slightly stronger but pricier quota model must not outrank the cheaper one: kimi %+v glm %+v", k, g)
+	}
+}
+
 func TestRankTiesKeepConfigOrder(t *testing.T) {
 	cfg := testRouter()
 	snap := testSnapshot()

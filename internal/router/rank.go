@@ -130,11 +130,15 @@ func Rank(cfg modelconfig.Router, snap Snapshot, stage string, dist map[string]f
 func rankCapped(cfg modelconfig.Router, snap Snapshot, stage string, dist map[string]float64, cands []Candidate, est Estimate) ([]Scored, ceilingOutcome, []string) {
 	index := nameIndex(snap)
 	items := make([]ranking, len(cands))
+	weights := quotaWeights(cfg, snap, cands, est)
 	var priced []float64
 	for i, cand := range cands {
 		name, _ := resolveName(cfg, snap, cand.Key, index)
 		q, known := quality(cfg, snap, cand.Key, name, dist)
 		c, ok := cost(cfg, snap, cand, est)
+		if w, weighted := weights[cand.Key]; weighted {
+			c *= w
+		}
 		items[i] = ranking{scored: Scored{Key: cand.Key, Q: q, C: c, Known: known, Tier: cfg.Traits(cand.Key).Tier}, priced: ok, window: cand.Info.ContextWindow}
 		if ok {
 			priced = append(priced, c)
@@ -315,6 +319,49 @@ func cost(cfg modelconfig.Router, snap Snapshot, cand Candidate, est Estimate) (
 		}
 		return quotaFloor + cfg.ShadowPrice()*util, true
 	}
+	return listPrice(snap, cand, est)
+}
+
+func quotaWeights(cfg modelconfig.Router, snap Snapshot, cands []Candidate, est Estimate) map[string]float64 {
+	byModel := make(map[string]float64, len(cands))
+	for _, cand := range cands {
+		if p, ok := listPrice(snap, cand, est); ok {
+			if _, seen := byModel[modelID(cand.Key)]; !seen {
+				byModel[modelID(cand.Key)] = p
+			}
+		}
+	}
+	listed := make(map[string]float64, len(cands))
+	var prices []float64
+	for _, cand := range cands {
+		if !slices.Contains(cfg.QuotaProviders, availability.ProviderOf(cand.Key)) {
+			continue
+		}
+		p, ok := listPrice(snap, cand, est)
+		if !ok {
+			p, ok = byModel[modelID(cand.Key)]
+		}
+		if ok {
+			listed[cand.Key] = p
+			prices = append(prices, p)
+		}
+	}
+	reference := median(prices)
+	if reference <= 0 {
+		return nil
+	}
+	for key, p := range listed {
+		listed[key] = p / reference
+	}
+	return listed
+}
+
+func modelID(key string) string {
+	id, _, _ := strings.Cut(key[strings.LastIndexByte(key, '/')+1:], ":")
+	return dateSuffix.ReplaceAllString(strings.ToLower(id), "")
+}
+
+func listPrice(snap Snapshot, cand Candidate, est Estimate) (float64, bool) {
 	info, hasInfo := cand.Info, cand.HasInfo && (cand.Info.CostIn > 0 || cand.Info.CostOut > 0)
 	if !hasInfo {
 		if price, ok := snap.Prices[cand.Key]; ok && (price.In > 0 || price.Out > 0) {
