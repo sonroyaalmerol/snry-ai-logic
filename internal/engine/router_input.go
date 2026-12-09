@@ -55,6 +55,8 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 			if stage > workflow.StageDesign {
 				stage = workflow.StageResearch
 			}
+		} else if stage > workflow.StagePlan {
+			stage = workflow.StagePlan
 		}
 		e.setQueued(&queuedTask{Task: ev.Text, SessionID: sess.SessionID(), Prior: prior, Stage: stage, Context: &seed})
 		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRouterStartingFmt, workflow.Stages[stage].Label))
