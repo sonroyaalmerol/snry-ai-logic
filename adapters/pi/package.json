@@ -8,9 +8,6 @@
   "pi": {
     "extensions": ["./index.ts"]
   },
-  "scripts": {
-    "test": "node tests/smoke.mjs"
-  },
   "peerDependencies": {
     "@earendil-works/pi-ai": "*",
     "@earendil-works/pi-coding-agent": "*",
