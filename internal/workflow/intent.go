@@ -11,7 +11,7 @@ const (
 	largerTaskVerbPattern = `\b(?:implement|refactor|redesign|rewrite|migrate|port (?:the|this|that|our|it|all|everything)|debug|investigate|optimize|resolve|overhaul|research|deduplicate|consolidate|nuke|load[- ]balance|cut-?over)\b`
 	scopeWordPattern      = `\b(?:across|entire|whole|everything|significantly|completely|thoroughly)\b|\b(?:all|every) (?:the |our |of the )?(?:services|packages|modules|files|callers|call sites|endpoints|handlers|components|clients|dependencies|tests)\b`
 	largerTaskConjPattern = `\b(?:and|then)\s+(?:add|change|clean up|fix|implement|make|migrate|remove|test|update|verify|wire)\b`
-	modelTokenPattern     = `(?:\b(?:kimi|glm|z\.ai|claude|gpt|gemini|clef|deepseek|qwen|gemma|astra|antigravity|ollama(?:-cloud)?|opencode(?:-go)?|codex|sonnet|opus|haiku|grok|llama|mistral)[\w.-]*\b|[\w.-]+/[\w.-]+)`
+	modelTokenPattern     = `(?:\b(?:kimi|glm|z\.ai|claude|gpt|gemini|clef|deepseek|qwen|gemma|astra|antigravity|ollama(?:-cloud)?|opencode(?:-go)?|codex|sonnet|opus|haiku|grok|llama|mistral)[\w.-]*\b|\b[a-z]+-?[a-z]?\d+(?:\.\d+)*(?:-[\w.]+)*\b|[\w.-]+/[\w.-]+)`
 	gitVerbPattern        = `(?:push|commit|amend|tag|release|cut a release|merge|rebase|cherry-?pick|(?:open|create|make) (?:a )?(?:pr|pull request)|deploy|ship it|publish)`
 	stageNamePattern      = `(?:research|design|plan|execute|(?:this|that|the previous|the next|previous|next) stage)`
 	stageMovePattern      = `(?:(?:skip(?: ahead)?|jump|go back) to (?:the )?` + stageNamePattern + `|(?:redo|rerun) the ` + stageNamePattern + `)`
@@ -45,7 +45,8 @@ var (
 	configSteerRe    = regexp.MustCompile(`(?i)(?:\b(?:use|switch to|force(?: use)?|try(?: using)?|consider)(?: the| my)? ` + modelTokenPattern + `|\b(?:use|switch to) the default (?:model|provider)\b|\b(?:switch|change|set) (?:the )?(?:default )?(?:model|provider|thinking|effort)\b|\b(?:switch|change|set) (?:the )?(?:decider|router)(?: model)? to ` + modelTokenPattern + `|\b(?:switch|change|set) (?:the )?(?:decider|router) (?:thinking|effort)\b|\b(?:update|edit) my (?:configs?|settings|models\.json)\b)`)
 	gitActionRe      = regexp.MustCompile(actionPrefix + `(` + gitVerbPattern + `)\b`)
 	gitOpenVerbRe    = regexp.MustCompile(`(?i)^(?:cut a release|ship it|(?:open|create|make) (?:a )?(?:pr|pull request))$`)
-	gitObjectRe      = regexp.MustCompile(`(?i)^\s*(?:it|this|that|them|everything|all|repo|main|master|origin|v?\d[\w.]*|the (?:changes|commits?|branch|pr|pull request|fix(?:es)?|work|release|tag|build|code))\b`)
+	gitObjectRe      = regexp.MustCompile(`(?i)^\s*(?:(?:it|this|that|them|everything|repo|main|master|origin|v?\d[\w.]*|the (?:changes|commits?|branch|pr|pull request|fix(?:es)?|work|release|tag|build|code))\b|all(?:\s*$|\s*[.!?,;]|\s+(?:of (?:it|them)|(?:the |my |our )?(?:changes|commits|branches|tags|prs|pull requests|work|fixes))\b|\s+(?:to|into|on|onto|and|then)\b))`)
+	rhetoricalTagRe  = regexp.MustCompile(`(?i)[,.!]?\s*(?:(?:if|does) (?:that|this|it) (?:makes?|make) sense|okay|ok|right|alright|yeah|got it|understood|sounds? good|capisce)\s*\?+$`)
 	gitTargetRe      = regexp.MustCompile(`(?i)^\s*(?:to|into|on|onto)\s+(?:the\s+)?[\w./-]+`)
 	gitConjRe        = regexp.MustCompile(`(?i)^\s*(?:,\s*)?(?:and|then)\s+`)
 	controlRe        = regexp.MustCompile(actionPrefix + controlVerbPattern)
@@ -57,6 +58,11 @@ var (
 
 func IsQuestion(input string) bool {
 	text := normalize(input)
+	if loc := rhetoricalTagRe.FindStringIndex(text); loc != nil {
+		if rest := strings.TrimSpace(text[:loc[0]]); len(strings.Fields(rest)) >= 4 && !strings.HasSuffix(rest, "?") && !questionOpenRe.MatchString(rest) {
+			return false
+		}
+	}
 	if strings.HasSuffix(text, "?") {
 		return !requestOpenRe.MatchString(text) || !largerSignal(text)
 	}

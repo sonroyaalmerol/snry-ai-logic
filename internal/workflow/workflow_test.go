@@ -416,6 +416,22 @@ func TestIntentCorpus(t *testing.T) {
 		{text: "use glm this time and implement the retry queue", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
 		{text: "switch the provider abstraction to an interface across all clients", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
 		{text: "thanks", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "now, without interrupting current sessions, i want us to \"compile\" this entire workflow into one binary, if that makes sense?", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "refactor the session store across all packages, okay?", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "is that okay?", label: "question", fresh: false, afterDone: false},
+		{text: "merge all the config loaders into one package", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "merge all to main", label: "git-release", fresh: false, afterDone: false},
+		{text: "commit all and push", label: "git-release", fresh: false, afterDone: false},
+		{text: "use kimi-k3.1-pro this time", label: "config-steer", fresh: false, afterDone: false},
+		{text: "switch to gemma4", label: "config-steer", fresh: false, afterDone: false},
+		{text: "try using minimax-m2.5 this time", label: "config-steer", fresh: false, afterDone: false},
+		{text: "please pause the workflow after this stage", label: "workflow-control", fresh: false, afterDone: false},
+		{text: "ok, stop the run", label: "workflow-control", fresh: false, afterDone: false},
+		{text: "skip ahead to execute", label: "workflow-control", fresh: false, afterDone: false},
+		{text: "go back to the previous stage", label: "workflow-control", fresh: false, afterDone: false},
+		{text: "redo the design stage", label: "workflow-control", fresh: false, afterDone: false},
+		{text: "alright, resume", label: "workflow-control", fresh: false, afterDone: false},
+		{text: "abort the run, the approach is wrong", label: "workflow-control", fresh: false, afterDone: false},
 	}
 	for _, tc := range cases {
 		fresh := ShouldStartWorkflowWith(tc.text, nil)
@@ -513,7 +529,7 @@ func TestGuardrails_IsQuestion(t *testing.T) {
 			t.Errorf("IsQuestion(%q) = false, want true", input)
 		}
 	}
-	for _, input := range []string{"what? now", "done", "? maybe", "", "can you check why the build fails", "could you fix the scheduler", "can you wire up opentelemetry tracing through all the services?", "why did you use kimi? optimize the logic instead", "should be fine, implement the cache", "how about we refactor the router across all packages", "when the decider vetoes, fall back to the regex", "why is this slow, optimize it across all packages"} {
+	for _, input := range []string{"what? now", "done", "? maybe", "", "can you check why the build fails", "could you fix the scheduler", "can you wire up opentelemetry tracing through all the services?", "why did you use kimi? optimize the logic instead", "should be fine, implement the cache", "how about we refactor the router across all packages", "when the decider vetoes, fall back to the regex", "why is this slow, optimize it across all packages", "there should be no dialog for the operator anymore at each stage okay?", "rewrite the scheduler so it never blocks, if that makes sense?"} {
 		if IsQuestion(input) {
 			t.Errorf("IsQuestion(%q) = true, want false", input)
 		}
@@ -593,6 +609,10 @@ func TestIsGitAction(t *testing.T) {
 		{"deploy it to prod", true},
 		{"just commit", true},
 		{"merge the two config loaders into one", false},
+		{"merge all the config loaders", false},
+		{"merge all", true},
+		{"push all of it", true},
+		{"commit all the changes", true},
 		{"release the lock before calling flush", false},
 		{"push the validation down into the parser", false},
 		{"tag each span with the run id", false},
