@@ -41,12 +41,19 @@ type RemoteHost struct {
 	mu       sync.Mutex
 	inflight []string
 	setups   map[string]func(sessionID string) error
+
+	infoMu sync.Mutex
+	infos  map[ports.ModelRef]ports.ModelInfo
 }
 
 var _ ports.Host = (*RemoteHost)(nil)
 
 func newRemoteHost(conn *Conn) *RemoteHost {
-	return &RemoteHost{conn: conn, setups: map[string]func(sessionID string) error{}}
+	return &RemoteHost{
+		conn:   conn,
+		setups: map[string]func(sessionID string) error{},
+		infos:  map[ports.ModelRef]ports.ModelInfo{},
+	}
 }
 
 var remoteCallTimeout = 30 * time.Second
@@ -403,11 +410,23 @@ func (m *remoteModels) Find(provider, id string) (ports.ModelRef, bool) {
 }
 
 func (m *remoteModels) Info(provider, id string) (ports.ModelInfo, bool) {
+	ref := ports.ModelRef{Provider: provider, ID: id}
+	m.infoMu.Lock()
+	info, cached := m.infos[ref]
+	m.infoMu.Unlock()
+	if cached {
+		return info, true
+	}
 	var res ModelsInfoResult
 	ctx, cancel := bounded(m.conn)
 	defer cancel()
 	if err := m.call(ctx, MethodModelsInfo, &ModelsFindParams{Provider: provider, ID: id}, &res); err != nil {
 		return ports.ModelInfo{}, false
+	}
+	if res.OK {
+		m.infoMu.Lock()
+		m.infos[ref] = res.Info
+		m.infoMu.Unlock()
 	}
 	return res.Info, res.OK
 }
