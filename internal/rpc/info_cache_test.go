@@ -16,6 +16,55 @@ func infoFrames(h *harness) int {
 	return len(h.received(rpc.MethodModelsInfo))
 }
 
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{now: time.Unix(0, 0)}
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+func TestRemoteModelsInfoExpiresAfterTTL(t *testing.T) {
+	h := newHarness(t)
+	h.init()
+	want := ports.ModelInfo{CostIn: 1, CostOut: 2, ContextWindow: 1000, MaxTokens: 10}
+	h.fake.InfoFn = func(_, _ string) (ports.ModelInfo, bool) { return want, true }
+	clock := newFakeClock()
+	h.server.Host().(*rpc.RemoteHost).SetInfoNow(clock.Now)
+	informer := h.server.Host().Models().(ports.ModelInfoer)
+
+	check := func(step string, frames int) {
+		t.Helper()
+		info, ok := informer.Info("p", "ttl")
+		if !ok || info != want || infoFrames(h) != frames {
+			t.Fatalf("%s: info p/ttl = %+v, %v, %d frames, want %+v, %v, %d frames", step, info, ok, infoFrames(h), want, true, frames)
+		}
+	}
+
+	check("first call", 1)
+	clock.Advance(rpc.InfoTTL - time.Nanosecond)
+	check("one nanosecond before the ttl", 1)
+	clock.Advance(time.Nanosecond)
+	check("at the ttl", 2)
+	check("right after the refresh", 2)
+	clock.Advance(2 * rpc.InfoTTL)
+	check("well past the ttl", 3)
+	check("right after the second refresh", 3)
+}
+
 func TestRemoteModelsInfoCachesPerConnection(t *testing.T) {
 	h := newHarness(t)
 	h.init()

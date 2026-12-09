@@ -43,7 +43,15 @@ type RemoteHost struct {
 	setups   map[string]func(sessionID string) error
 
 	infoMu sync.Mutex
-	infos  map[ports.ModelRef]ports.ModelInfo
+	infos  map[ports.ModelRef]cachedInfo
+	now    func() time.Time
+}
+
+const infoTTL = time.Minute
+
+type cachedInfo struct {
+	info ports.ModelInfo
+	at   time.Time
 }
 
 var _ ports.Host = (*RemoteHost)(nil)
@@ -52,7 +60,8 @@ func newRemoteHost(conn *Conn) *RemoteHost {
 	return &RemoteHost{
 		conn:   conn,
 		setups: map[string]func(sessionID string) error{},
-		infos:  map[ports.ModelRef]ports.ModelInfo{},
+		infos:  map[ports.ModelRef]cachedInfo{},
+		now:    time.Now,
 	}
 }
 
@@ -412,10 +421,10 @@ func (m *remoteModels) Find(provider, id string) (ports.ModelRef, bool) {
 func (m *remoteModels) Info(provider, id string) (ports.ModelInfo, bool) {
 	ref := ports.ModelRef{Provider: provider, ID: id}
 	m.infoMu.Lock()
-	info, cached := m.infos[ref]
+	entry, cached := m.infos[ref]
 	m.infoMu.Unlock()
-	if cached {
-		return info, true
+	if cached && m.now().Sub(entry.at) < infoTTL {
+		return entry.info, true
 	}
 	var res ModelsInfoResult
 	ctx, cancel := bounded(m.conn)
@@ -425,7 +434,7 @@ func (m *remoteModels) Info(provider, id string) (ports.ModelInfo, bool) {
 	}
 	if res.OK {
 		m.infoMu.Lock()
-		m.infos[ref] = res.Info
+		m.infos[ref] = cachedInfo{info: res.Info, at: m.now()}
 		m.infoMu.Unlock()
 	}
 	return res.Info, res.OK
