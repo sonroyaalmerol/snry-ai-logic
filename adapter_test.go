@@ -18,6 +18,9 @@ func TestPiAdapterSmoke(t *testing.T) {
 	}
 	for _, tool := range []string{"node", "pi"} {
 		if _, err := exec.LookPath(tool); err != nil {
+			if os.Getenv("SNRY_MWP_REQUIRE_PI") != "" {
+				t.Fatalf("%s not found: %v", tool, err)
+			}
 			t.Skipf("%s not found: %v", tool, err)
 		}
 	}

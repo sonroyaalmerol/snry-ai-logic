@@ -17,9 +17,21 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: go vet ./...
-      - run: go test -race ./...
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - run: npm i -g @earendil-works/pi-coding-agent@1.8.0
+      - run: pi --version
+      - run: go build -o bin/snry-mwp ./cmd/snry-mwp
+      - run: test -z "$(gofmt -l ./internal)"
       - run: go build ./...
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+        env:
+          SNRY_MWP_REQUIRE_PI: "1"
+      - run: go test -count=1 -run TestPiAdapterSmoke -v .
+        env:
+          SNRY_MWP_REQUIRE_PI: "1"
 
   goreleaser-check:
     runs-on: ubuntu-latest
