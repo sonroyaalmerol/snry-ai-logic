@@ -16,6 +16,7 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/skills"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
@@ -347,6 +348,18 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 
 	useReviewer := !discovery && !modelconfig.IsAntigravity(selected)
 	committedOnly := useReviewer && stage == "" && len(reviewPaths) == 0
+	skillStage := stage
+	if skillStage == "" {
+		skillStage = RouterStageReview
+		if discovery {
+			skillStage = RouterStageDiscover
+		}
+	}
+	skillAccess := skills.AccessRead
+	if discovery || useReviewer {
+		skillAccess = skills.AccessScoutTool
+	}
+	skillSel, skillRoots := w.deps.selectSkills(ctx, skillStage, params.Prompt, cwd)
 	modelID := modelconfig.AntigravityID(selected)
 	workerName := WorkerAntigravity
 	switch {
@@ -401,6 +414,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 			}
 		}
 	}
+	task += skillText(skillSel, skillAccess)
 
 	diff := ""
 	if committedOnly {
@@ -428,6 +442,9 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 		logPath = filepath.Join(run, folder, "output", fmt.Sprintf("%s-%d.log", kind, time.Now().UnixMilli()))
 	}
 	feed := CreateFeed(host.UI(), w.deps.Widgets, workerLabel+" "+modelID, logPath, onUpdate)
+	if note := skillNote(skillSel); note != "" {
+		feed.Add(note)
+	}
 	for _, note := range append(slices.Clone(notes), routerNotes...) {
 		feed.Add(note)
 	}
@@ -435,7 +452,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	col := &agyCollector{}
 	var result Result
 	if discovery || useReviewer {
-		result, err = RunScout(ctx, w.deps.Runner, w.deps.Config, store.AgentDir, modelID, task, cwd, diff, feed, nil)
+		result, err = RunScout(ctx, w.deps.Runner, w.deps.Config, store.AgentDir, modelID, task, cwd, diff, feed, skillEnv(skillSel, skillRoots))
 	} else {
 		args := []string{
 			"--model", modelID,

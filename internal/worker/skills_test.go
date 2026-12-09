@@ -111,6 +111,18 @@ func TestScoutSkillRejectsUnsafeInput(t *testing.T) {
 	}
 }
 
+func TestScoutSkillReadsLargeSkillFiles(t *testing.T) {
+	root := installSkill(t)
+	body := strings.Repeat("padding line\n", 200000)
+	write(t, filepath.Join(root, "golang", "references", "big.md"), "---\nname: big\ndescription: big reference\n---\n"+body)
+	t.Setenv("SNRY_MWP_SKILLS", "golang")
+	got, err := worker.ScoutSkill("golang", "references/big.md", 1, 2)
+	must(t, err)
+	if got != "golang/references/big.md:1: ---\ngolang/references/big.md:2: name: big" {
+		t.Fatalf("bounded read = %q", got)
+	}
+}
+
 func TestRunScoutForwardsExtraEnv(t *testing.T) {
 	agentDir := t.TempDir()
 	write(t, filepath.Join(agentDir, "auth.json"), "{}")

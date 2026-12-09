@@ -96,7 +96,9 @@ const defaultAgyListing = "gemini-4-hydrogen-low\tGemini 4 Hydrogen Low\ngemini-
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	agentDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
 	repo := t.TempDir()
 	e := &env{
 		t:               t,

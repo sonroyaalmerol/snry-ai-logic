@@ -339,7 +339,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 	if slices.Contains(agyArgs, "--disable-slash-commands") {
 		t.Fatalf("agy args = %q", agyArgs)
 	}
-	if !strings.Contains(agyArgs[len(agyArgs)-1], "do not run Git, shell commands, tests, or other tools") || !strings.Contains(agyArgs[len(agyArgs)-1], reviewDiff) {
+	if !strings.Contains(agyArgs[len(agyArgs)-1], "do not run Git, shell commands, tests, or other tools, except scout_skill to read the listed skills") || !strings.Contains(agyArgs[len(agyArgs)-1], reviewDiff) {
 		t.Fatalf("agy prompt = %q", agyArgs[len(agyArgs)-1])
 	}
 	if !strings.HasSuffix(agyArgs[len(agyArgs)-1], "\n\nWork alone in this single turn: do not start subagents, background tasks, timers, or follow-up checks. Always finish with a nonempty text response. If the scoped review finds nothing actionable, say so explicitly. If you could not inspect the scope, report the blocker instead. Do not end with only a plan or tool action.") {

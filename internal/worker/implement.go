@@ -17,6 +17,7 @@ import (
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/skills"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
 
@@ -309,11 +310,13 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	chain, _ := inv.ImplementerCandidates(cfg.Implementers)
 	meter := availability.NewMeter(host.Models(), w.deps.Doer, w.deps.Endpoints, w.geminiReading)
 	pick := router.PickOptions{Meter: meter}
+	brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
+	skillSel, _ := w.deps.selectSkills(ctx, RouterStageExecute, brief, cwd)
+	prompt += skillText(skillSel, skills.AccessRead)
 	var routed routeTask
 	var decision router.Decision
 	routerDecided := false
 	if w.deps.routingEnabled() {
-		brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
 		routed = w.deps.routeTask(params.RunID, RouterStageExecute, brief, chain)
 		pick = router.PickOptions{
 			Stage:  RouterStageExecute,
@@ -384,6 +387,9 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 		lastLog = stamp
 		logPath := filepath.Join(run, "04_execute", "output", fmt.Sprintf(ImplementLogFmt, stamp))
 		feed = CreateFeed(host.UI(), w.deps.Widgets, fmt.Sprintf(ImplementerFeedLabelFmt, model), logPath, onUpdate)
+		if note := skillNote(skillSel); note != "" {
+			feed.Add(note)
+		}
 		if attempts == 0 && routed.key != "" {
 			for _, note := range routerNotes {
 				feed.Add(note)

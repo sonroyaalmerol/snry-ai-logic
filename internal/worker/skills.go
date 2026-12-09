@@ -3,6 +3,7 @@ package worker
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ const (
 	skillAgentDirEnv  = "PI_CODING_AGENT_DIR"
 	defaultSkillFile  = "SKILL.md"
 	skillReadLimit    = 8192
+	skillFileLimit    = 1 << 20
 )
 
 var skillExtensions = map[string]bool{".md": true, ".txt": true}
@@ -41,7 +43,7 @@ func ScoutSkill(name, path string, line, limit int) (string, error) {
 	if !ok {
 		return "", errors.New(ErrScoutSkillPath)
 	}
-	data, err := os.ReadFile(target)
+	data, err := readSkillFile(target)
 	if err != nil {
 		return "", errors.New(ErrScoutSkillPath)
 	}
@@ -83,6 +85,15 @@ func scoutSkillRoots() []string {
 	}
 	cwd, _ := os.Getwd()
 	return skills.Roots(piDir, home, cwd)
+}
+
+func readSkillFile(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(io.LimitReader(file, skillFileLimit))
 }
 
 func findSkill(all []skills.Skill, name string) (skills.Skill, bool) {
