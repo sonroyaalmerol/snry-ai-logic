@@ -78,6 +78,7 @@ presets. Without role preferences, a role uses every listed model in the harness
 | `reviewer` | Non-Antigravity reviewer and quota fallback, as `provider/id`. |
 | `compaction` | Models for a manual `/compact`. |
 | `preferences` | Order of suggested replacements for the primary model. |
+| `excludeProviders` | Providers never used for any role, primary suggestion or compaction (bare provider names; `antigravity` excludes agy models). The router decider is exempt. |
 | `router` | Optional model routing with a decision model. |
 | `presets` | Ordered overrides for primary model behavior (below). |
 
@@ -94,7 +95,7 @@ file with `snry-mwp describe --agent-dir DIR`, which exits 1 on errors.
 Routing example:
 
 ```json
-{"router": {"enabled": true, "decider": "cloudflare-workers-ai/@cf/cloudflare/clef-flash", "deciderMode": "classify"}}
+{"excludeProviders": ["cloudflare-workers-ai"], "router": {"enabled": true, "decider": "cloudflare-workers-ai/@cf/cloudflare/clef-flash", "deciderMode": "classify"}}
 ```
 
 `deciderMode` is `complete` (default, a chat model) or `classify` (a decision model).
@@ -170,7 +171,10 @@ of demoted models.
 After an implementer quota failure, the whole provider is skipped for the rest of the
 session and its remaining candidates are reported in a
 `router: skipped this session after a quota failure (<provider>): …` note rather than
-appearing in the candidate or not-ready listings.
+appearing in the candidate or not-ready listings. Overload responses are retried up to
+twice with a short backoff when no edits were made. Persistent overloads and
+deterministic model rejections skip that model and immediately try the next eligible
+implementer; the final failure lists every model tried and its error.
 
 Keep `decider` and any classifier cheap and explicit: a small `classify`-mode model is
 enough, frontier models are reserved for the roles that need them.

@@ -51,14 +51,14 @@ func inStageSession(host ports.Host) bool {
 	return len(host.Session().CustomEntries(workflow.MarkerType)) > 0
 }
 
-func BeforeCompact(ctx context.Context, host ports.Host, doer availability.Doer, endpoints availability.Endpoints, prefs []string, ev CompactionEvent) CompactionResult {
+func BeforeCompact(ctx context.Context, host ports.Host, doer availability.Doer, endpoints availability.Endpoints, prefs, excluded []string, ev CompactionEvent) CompactionResult {
 	if ev.Reason != ReasonManual && inStageSession(host) {
 		return CompactionResult{Cancel: true}
 	}
 	if ctx.Err() != nil {
 		return cancelResult(ctx, host, ReasonAborted)
 	}
-	result, err := summarize(ctx, host, doer, endpoints, prefs, ev)
+	result, err := summarize(ctx, host, doer, endpoints, prefs, excluded, ev)
 	if err != nil {
 		reason := err.Error()
 		if c, ok := errors.AsType[*cancelError](err); ok {
@@ -76,8 +76,8 @@ func cancelResult(ctx context.Context, host ports.Host, reason string) Compactio
 	return CompactionResult{Cancel: true}
 }
 
-func summarize(ctx context.Context, host ports.Host, doer availability.Doer, endpoints availability.Endpoints, prefs []string, ev CompactionEvent) (CompactionResult, error) {
-	keys, stale, err := compactionKeys(ctx, host, prefs)
+func summarize(ctx context.Context, host ports.Host, doer availability.Doer, endpoints availability.Endpoints, prefs, excluded []string, ev CompactionEvent) (CompactionResult, error) {
+	keys, stale, err := compactionKeys(ctx, host, prefs, excluded)
 	if err != nil {
 		return CompactionResult{}, err
 	}
@@ -128,11 +128,15 @@ func summarize(ctx context.Context, host ports.Host, doer availability.Doer, end
 	return CompactionResult{Summary: summary + modifiedPaths(ev.ModifiedPaths), ModelID: id, Provider: provider, Usage: response.Usage}, nil
 }
 
-func compactionKeys(ctx context.Context, host ports.Host, prefs []string) (keys, stale []string, err error) {
+func compactionKeys(ctx context.Context, host ports.Host, prefs, excluded []string) (keys, stale []string, err error) {
 	listed, err := host.Models().Available(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: %w", availability.DetailModelsUnavailable, err)
 	}
+	cfg := modelconfig.Config{ExcludeProviders: excluded}
+	listed = slices.DeleteFunc(listed, func(model ports.Model) bool {
+		return cfg.Excluded(model.Provider)
+	})
 	keys, stale = modelconfig.Apply(prefs, ports.Keys(listed))
 	if current := host.Models().Current(); current != nil {
 		keys = slices.DeleteFunc(keys, func(key string) bool {
@@ -180,5 +184,5 @@ func modifiedPaths(paths []string) string {
 }
 
 func (e *Engine) OnBeforeCompact(ctx context.Context, ev CompactionEvent) CompactionResult {
-	return BeforeCompact(ctx, e.host, e.doer, e.cfg.Endpoints, e.cfg.Models.Compaction, ev)
+	return BeforeCompact(ctx, e.host, e.doer, e.cfg.Endpoints, e.cfg.Models.Compaction, e.cfg.Models.ExcludeProviders, ev)
 }

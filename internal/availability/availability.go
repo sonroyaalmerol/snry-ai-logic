@@ -307,7 +307,7 @@ func PrimaryCandidateKeys(available []string, original, current string, preferen
 	return keys
 }
 
-func PrimaryCandidates(ctx context.Context, models ports.Models, doer Doer, endpoints Endpoints, original, current string, preferences []string) ([]Candidate, error) {
+func PrimaryCandidates(ctx context.Context, models ports.Models, doer Doer, endpoints Endpoints, original, current string, preferences []string, excluded func(provider string) bool) ([]Candidate, error) {
 	var avail []string
 	if models != nil {
 		listed, err := models.Available(ctx)
@@ -316,7 +316,13 @@ func PrimaryCandidates(ctx context.Context, models ports.Models, doer Doer, endp
 		}
 		avail = ports.Keys(listed)
 	}
-	return ModelCandidates(models, doer, endpoints, PrimaryCandidateKeys(avail, original, current, preferences)), nil
+	keys := PrimaryCandidateKeys(avail, original, current, preferences)
+	if excluded != nil {
+		keys = slices.DeleteFunc(keys, func(key string) bool {
+			return excluded(ProviderOf(key))
+		})
+	}
+	return ModelCandidates(models, doer, endpoints, keys), nil
 }
 
 func ChooseReplacement(

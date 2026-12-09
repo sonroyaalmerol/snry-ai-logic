@@ -34,7 +34,7 @@ func (e *Engine) onSettledAvailability(ctx context.Context, aborted bool) {
 	if saved != nil && saved.Selected == ended.Model {
 		original = saved.Original
 	}
-	candidates, err := availability.PrimaryCandidates(ctx, e.host.Models(), e.doer, e.cfg.Endpoints, original, ended.Model, e.cfg.Models.Preferences)
+	candidates, err := availability.PrimaryCandidates(ctx, e.host.Models(), e.doer, e.cfg.Endpoints, original, ended.Model, e.cfg.Models.Preferences, e.cfg.Models.Excluded)
 	if err != nil {
 		e.notifyModelsUnavailable(err)
 		return
@@ -61,7 +61,7 @@ func (e *Engine) onInputAvailability(ctx context.Context, ev InputEvent) bool {
 	current := e.currentKey()
 	if current == "" {
 		unresolved := availability.UnconfiguredPrimary
-		candidates, err := availability.PrimaryCandidates(ctx, e.host.Models(), e.doer, e.cfg.Endpoints, unresolved, unresolved, e.cfg.Models.Preferences)
+		candidates, err := availability.PrimaryCandidates(ctx, e.host.Models(), e.doer, e.cfg.Endpoints, unresolved, unresolved, e.cfg.Models.Preferences, e.cfg.Models.Excluded)
 		if err != nil {
 			if e.host.UI().HasUI() {
 				e.notifyModelsUnavailable(err)
@@ -81,7 +81,7 @@ func (e *Engine) onInputAvailability(ctx context.Context, ev InputEvent) bool {
 	if saved == nil || (current != saved.Original && current != saved.Selected) {
 		return false
 	}
-	candidates, err := availability.PrimaryCandidates(ctx, e.host.Models(), e.doer, e.cfg.Endpoints, saved.Original, current, e.cfg.Models.Preferences)
+	candidates, err := availability.PrimaryCandidates(ctx, e.host.Models(), e.doer, e.cfg.Endpoints, saved.Original, current, e.cfg.Models.Preferences, e.cfg.Models.Excluded)
 	if err != nil {
 		e.notifyModelsUnavailable(err)
 		return false

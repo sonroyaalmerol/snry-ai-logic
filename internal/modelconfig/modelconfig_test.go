@@ -65,6 +65,7 @@ func TestLoadFileReplacesOnlyItsKey(t *testing.T) {
 		{"reviewer", `{"reviewer":["zai/glm-5.4"]}`, modelconfig.Config{Reviewer: []string{"zai/glm-5.4"}}},
 		{"compaction", `{"compaction":["p1/a","p2/b"]}`, modelconfig.Config{Compaction: []string{"p1/a", "p2/b"}}},
 		{"preferences", `{"preferences":[]}`, modelconfig.Config{Preferences: []string{}}},
+		{"excludeProviders", `{"excludeProviders":["cloudflare-workers-ai"]}`, modelconfig.Config{ExcludeProviders: []string{"cloudflare-workers-ai"}}},
 		{"empty lists mean inventory order", `{"scouts":[],"implementers":[],"antigravity":[],"reviewer":[],"compaction":[]}`, modelconfig.Config{Scouts: []string{}, Implementers: []string{}, Antigravity: []string{}, Reviewer: []string{}, Compaction: []string{}}},
 		{"a second file key leaves the others alone", `{"scouts":["zai/custom-flash"],"reviewer":["zai/glm-5.4"]}`, modelconfig.Config{Scouts: []string{"zai/custom-flash"}, Reviewer: []string{"zai/glm-5.4"}}},
 	}
@@ -104,13 +105,13 @@ func TestLoadEmptyObjectAndNullsKeepEveryRoleUnset(t *testing.T) {
 
 func TestLoadOverrideBeatsFile(t *testing.T) {
 	dir := t.TempDir()
-	writeFile(t, dir, `{"scouts":["zai/file-flash"],"reviewer":["zai/glm-5.4"]}`)
-	override := json.RawMessage(`{"scouts":["opencode-go/custom-go"]}`)
+	writeFile(t, dir, `{"scouts":["zai/file-flash"],"reviewer":["zai/glm-5.4"],"excludeProviders":["cloudflare-workers-ai"]}`)
+	override := json.RawMessage(`{"scouts":["opencode-go/custom-go"],"excludeProviders":["zai"]}`)
 	cfg, err := modelconfig.Load(dir, override)
 	if err != nil {
 		t.Fatalf("Load err = %v", err)
 	}
-	want := modelconfig.Config{Scouts: []string{"opencode-go/custom-go"}, Reviewer: []string{"zai/glm-5.4"}}
+	want := modelconfig.Config{Scouts: []string{"opencode-go/custom-go"}, Reviewer: []string{"zai/glm-5.4"}, ExcludeProviders: []string{"zai"}}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("Load = %+v\nwant %+v", cfg, want)
 	}
@@ -119,7 +120,7 @@ func TestLoadOverrideBeatsFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load without agentDir err = %v", err)
 	}
-	if want := (modelconfig.Config{Scouts: []string{"opencode-go/custom-go"}}); !reflect.DeepEqual(withoutDir, want) {
+	if want := (modelconfig.Config{Scouts: []string{"opencode-go/custom-go"}, ExcludeProviders: []string{"zai"}}); !reflect.DeepEqual(withoutDir, want) {
 		t.Fatalf("Load without agentDir = %+v\nwant %+v", withoutDir, want)
 	}
 }
@@ -162,6 +163,10 @@ func TestLoadErrors(t *testing.T) {
 		{"duplicate scout", `{"scouts":["zai/a","zai/a"]}`, "", `mwp-models.json: scouts: "zai/a": duplicate entry`},
 		{"duplicate antigravity entry", `{"antigravity":["gemini-x","gemini-x"]}`, "", `mwp-models.json: antigravity: "gemini-x": duplicate entry`},
 		{"duplicate preference", `{"preferences":["zai/a","zai/b","zai/a"]}`, "", `mwp-models.json: preferences: "zai/a": duplicate entry`},
+		{"excluded provider empty", `{"excludeProviders":[""]}`, "", `mwp-models.json: excludeProviders: ""`},
+		{"excluded provider has a slash", `{"excludeProviders":["a/b"]}`, "", `mwp-models.json: excludeProviders: "a/b"`},
+		{"excluded provider has whitespace", `{"excludeProviders":["a b"]}`, "", `mwp-models.json: excludeProviders: "a b"`},
+		{"excluded provider duplicate", `{"excludeProviders":["zai","zai"]}`, "", `mwp-models.json: excludeProviders: "zai": duplicate entry`},
 		{"malformed file", `{"scouts":[}`, "", `mwp-models.json: invalid character '}' looking for beginning of value`},
 		{"truncated file", `{"scouts":[`, "", `mwp-models.json: empty or incomplete JSON`},
 		{"array file", `[]`, "", `mwp-models.json: json: cannot unmarshal array`},
@@ -188,6 +193,23 @@ func TestLoadErrors(t *testing.T) {
 				t.Fatalf("Load(file %q, override %q) err = %q, want it to contain %q", tc.file, tc.override, err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestExcludeProvidersAllowsExcludedRolesAndDecider(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"excludeProviders":["cloudflare-workers-ai","antigravity"],"implementers":["cloudflare-workers-ai/@cf/cloudflare/clef-flash","antigravity/gemini-x"],"router":{"enabled":true,"decider":"cloudflare-workers-ai/@cf/cloudflare/clef-flash","deciderMode":"classify"}}`)
+	cfg, err := modelconfig.Load(dir, nil)
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	for _, provider := range []string{"cloudflare-workers-ai", "antigravity"} {
+		if !cfg.Excluded(provider) {
+			t.Fatalf("Excluded(%q) = false", provider)
+		}
+	}
+	if cfg.Excluded("cloudflare") || !cfg.ExcludedKey("cloudflare-workers-ai/@cf/cloudflare/clef-flash") || !cfg.ExcludedKey(modelconfig.AntigravityKey("gemini-x")) || cfg.ExcludedKey("zai/glm-5.4") {
+		t.Fatalf("ExcludedKey returned unexpected results")
 	}
 }
 

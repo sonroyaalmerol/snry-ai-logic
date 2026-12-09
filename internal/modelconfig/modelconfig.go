@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -25,25 +26,27 @@ var (
 )
 
 type Config struct {
-	Presets      []Preset `json:"presets,omitempty"`
-	Scouts       []string `json:"scouts"`
-	Implementers []string `json:"implementers"`
-	Antigravity  []string `json:"antigravity"`
-	Reviewer     []string `json:"reviewer"`
-	Compaction   []string `json:"compaction"`
-	Preferences  []string `json:"preferences"`
-	Router       *Router  `json:"router,omitempty"`
+	Presets          []Preset `json:"presets,omitempty"`
+	Scouts           []string `json:"scouts"`
+	Implementers     []string `json:"implementers"`
+	Antigravity      []string `json:"antigravity"`
+	Reviewer         []string `json:"reviewer"`
+	Compaction       []string `json:"compaction"`
+	Preferences      []string `json:"preferences"`
+	ExcludeProviders []string `json:"excludeProviders,omitempty"`
+	Router           *Router  `json:"router,omitempty"`
 }
 
 type layer struct {
-	Presets      *json.RawMessage `json:"presets"`
-	Scouts       *[]string        `json:"scouts"`
-	Implementers *[]string        `json:"implementers"`
-	Antigravity  *[]string        `json:"antigravity"`
-	Reviewer     *[]string        `json:"reviewer"`
-	Compaction   *[]string        `json:"compaction"`
-	Preferences  *[]string        `json:"preferences"`
-	Router       *Router          `json:"router"`
+	Presets          *json.RawMessage `json:"presets"`
+	Scouts           *[]string        `json:"scouts"`
+	Implementers     *[]string        `json:"implementers"`
+	Antigravity      *[]string        `json:"antigravity"`
+	Reviewer         *[]string        `json:"reviewer"`
+	Compaction       *[]string        `json:"compaction"`
+	Preferences      *[]string        `json:"preferences"`
+	ExcludeProviders *[]string        `json:"excludeProviders"`
+	Router           *Router          `json:"router"`
 }
 
 func Path(agentDir string) string {
@@ -116,6 +119,9 @@ func (c *Config) apply(raw []byte, subject string) error {
 	if l.Preferences != nil {
 		c.Preferences = *l.Preferences
 	}
+	if l.ExcludeProviders != nil {
+		c.ExcludeProviders = *l.ExcludeProviders
+	}
 	if l.Presets != nil {
 		var presets []Preset
 		dec := json.NewDecoder(bytes.NewReader(*l.Presets))
@@ -132,6 +138,24 @@ func (c *Config) apply(raw []byte, subject string) error {
 }
 
 func (c Config) Validate() error {
+	seenProviders := make(map[string]bool, len(c.ExcludeProviders))
+	for _, provider := range c.ExcludeProviders {
+		var err error
+		switch {
+		case provider == "":
+			err = errors.New("must be non-empty")
+		case strings.Contains(provider, "/"):
+			err = errors.New("must not contain /")
+		case strings.IndexFunc(provider, unicode.IsSpace) >= 0:
+			err = errors.New("must not contain whitespace")
+		case seenProviders[provider]:
+			err = errors.New("duplicate entry")
+		}
+		if err != nil {
+			return fmt.Errorf("excludeProviders: %q: %w", provider, err)
+		}
+		seenProviders[provider] = true
+	}
 	for _, role := range []struct {
 		name   string
 		keys   []string
@@ -185,6 +209,18 @@ func checkBareID(id string) error {
 		return errors.New("must be a bare agy model id without a provider")
 	}
 	return nil
+}
+
+func (c Config) Excluded(provider string) bool {
+	return slices.Contains(c.ExcludeProviders, provider)
+}
+
+func (c Config) ExcludedKey(key string) bool {
+	provider, _, _ := strings.Cut(key, "/")
+	if IsAntigravity(key) {
+		provider = AntigravityProvider
+	}
+	return c.Excluded(provider)
 }
 
 func AntigravityKey(id string) string {

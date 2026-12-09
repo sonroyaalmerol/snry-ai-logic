@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports/portstest"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/worker/workertest"
@@ -604,6 +605,138 @@ func TestImplementWorker(t *testing.T) {
 	must(t, err)
 	if next.Details["model"] != "opencode-go/deepseek-v4.1-flash" {
 		t.Fatalf("skipped provider must fall through: %+v", next)
+	}
+}
+
+func prepareImplementRun(e *env, id string) string {
+	e.t.Helper()
+	run := workflow.New(e.agentDir).RunDir(id)
+	write(e.t, filepath.Join(run, "cwd.txt"), e.repo+"\n")
+	write(e.t, filepath.Join(run, "task.md"), "Fix retry\n")
+	return run
+}
+
+func zeroImplementerBackoff(t *testing.T) {
+	t.Helper()
+	previous := slices.Clone(*worker.ImplementerOverloadBackoff)
+	*worker.ImplementerOverloadBackoff = []time.Duration{0, 0}
+	t.Cleanup(func() {
+		*worker.ImplementerOverloadBackoff = previous
+	})
+}
+
+func TestImplementWorkerRetriesOverload(t *testing.T) {
+	e := newEnv(t)
+	prepareImplementRun(e, "run-ovr001")
+	zeroImplementerBackoff(t)
+	e.set(func() { e.geminiRemaining = 0 })
+	piCalls := 0
+	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
+		if call.Name == "pi" {
+			piCalls++
+			if piCalls < 3 {
+				return worker.Result{Code: 1, Stderr: "HTTP 503 service unavailable"}, nil
+			}
+			return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Done after retries."}]}}`), nil
+		}
+		if call.Name == "git" {
+			return workertest.OK(""), nil
+		}
+		return e.exec(call)
+	}
+	result, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "retry", RunID: "run-ovr001"}, nil)
+	must(t, err)
+	if result.IsError || result.Details["model"] != "zai/glm-5.4" || piCalls != 3 {
+		t.Fatalf("result = %+v, pi calls = %d", result, piCalls)
+	}
+	text := result.Text
+	start := strings.Index(text, "; activity log: ")
+	if start < 0 {
+		t.Fatalf("activity log missing from %q", text)
+	}
+	path := text[start+len("; activity log: "):]
+	if end := strings.IndexByte(path, '\n'); end >= 0 {
+		path = path[:end]
+	}
+	content, err := os.ReadFile(path)
+	must(t, err)
+	if count := strings.Count(string(content), "is overloaded; retrying in 0s"); count != 2 {
+		t.Fatalf("retry notes = %d, log = %q", count, content)
+	}
+}
+
+func TestImplementWorkerRejectedModelFallsThrough(t *testing.T) {
+	e := newEnv(t)
+	prepareImplementRun(e, "run-rej001")
+	e.set(func() { e.geminiRemaining = 0 })
+	var models []string
+	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
+		if call.Name == "pi" {
+			model := call.Args[slices.Index(call.Args, "--model")+1]
+			models = append(models, model)
+			if model == "zai/glm-5.4" {
+				return worker.Result{Code: 1, Stderr: "HTTP 400 invalid params: model does not support max tokens"}, nil
+			}
+			return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Fallback done."}]}}`), nil
+		}
+		if call.Name == "git" {
+			return workertest.OK(""), nil
+		}
+		return e.exec(call)
+	}
+	params := worker.ImplementParams{Prompt: "use a fallback", RunID: "run-rej001"}
+	result, err := e.impl.Execute(context.Background(), params, nil)
+	must(t, err)
+	want := []string{"zai/glm-5.4", "ollama-cloud/kimi-k2.7-code"}
+	if result.IsError || result.Details["model"] != want[1] || !slices.Equal(models, want) {
+		t.Fatalf("result = %+v, models = %q", result, models)
+	}
+	e.impl.ClearSkipped()
+	models = nil
+	result, err = e.impl.Execute(context.Background(), params, nil)
+	must(t, err)
+	if result.IsError || !slices.Equal(models, want) {
+		t.Fatalf("ClearSkipped result = %+v, models = %q", result, models)
+	}
+}
+
+func TestImplementWorkerPersistentOverloadListsFailures(t *testing.T) {
+	e := newEnv(t)
+	prepareImplementRun(e, "run-all001")
+	zeroImplementerBackoff(t)
+	cfg := testPrefs()
+	cfg.Implementers = []string{"zai/glm-5.4", "opencode-go/deepseek-v4.1-flash"}
+	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
+	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
+		if call.Name == "pi" {
+			return worker.Result{Code: 1, Stderr: "HTTP 529: provider at capacity"}, nil
+		}
+		if call.Name == "git" {
+			return workertest.OK(""), nil
+		}
+		return e.exec(call)
+	}
+	result, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "try all", RunID: "run-all001"}, nil)
+	must(t, err)
+	if !result.IsError || !strings.Contains(result.Text, "zai/glm-5.4: HTTP 529: provider at capacity") || !strings.Contains(result.Text, "opencode-go/deepseek-v4.1-flash: HTTP 529: provider at capacity") {
+		t.Fatalf("failure summary = %q", result.Text)
+	}
+}
+
+func TestWorkerInventoryExcludesProviders(t *testing.T) {
+	e := newEnv(t)
+	keys := append(slices.Clone(testPiInventory()), "cloudflare-workers-ai/@cf/cloudflare/clef-flash")
+	e.fake.AvailableFn = listModels(keys...)
+	cfg := testPrefs()
+	cfg.ExcludeProviders = []string{"cloudflare-workers-ai", modelconfig.AntigravityProvider}
+	inv := worker.Inventory(e.deps(cfg, nil, nil), context.Background())
+	for _, key := range inv.PiKeys() {
+		if strings.HasPrefix(key, "cloudflare-workers-ai/") {
+			t.Fatalf("excluded Pi model listed: %q", key)
+		}
+	}
+	if len(inv.AgyKeys()) != 0 || !slices.Contains(inv.PiKeys(), "zai/glm-5.4") {
+		t.Fatalf("inventory Pi = %q, agy = %q", inv.PiKeys(), inv.AgyKeys())
 	}
 }
 

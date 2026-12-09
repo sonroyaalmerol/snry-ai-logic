@@ -7,12 +7,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/availability"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/inventory"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/modelconfig"
+	"github.com/sonroyaalmerol/snry-ai-logic/internal/ports"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/router"
 	"github.com/sonroyaalmerol/snry-ai-logic/internal/workflow"
 )
@@ -26,8 +29,11 @@ const (
 )
 
 var (
-	implementerQuotaRe = regexp.MustCompile(`(?i)\b(?:402|429|quota|rate[- ]limit|insufficient balance|resource[_ -]exhausted)\b`)
-	implementerEditRe  = regexp.MustCompile(`(?i)write|edit|replace|create_file|patch`)
+	implementerQuotaRe         = regexp.MustCompile(`(?i)\b(?:402|429|quota|rate[- ]limit|insufficient balance|resource[_ -]exhausted)\b`)
+	implementerOverloadRe      = regexp.MustCompile(`(?i)\b(?:500|502|503|504|529)\b|\boverloaded\b|\boverload\b|\bserver[_ ]overloaded\b|\btemporarily unavailable\b|\bservice unavailable\b|\btry again later\b|\bcapacity\b`)
+	implementerRejectRe        = regexp.MustCompile(`(?i)\b400\b[^\n]*\binvalid params\b|\bdoes not support\b|\bmax[ _-]tokens\b|\bcontext length\b|\b403\b[^\n]*\bnot available on\b[^\n]*\bplan\b|\bmodel not found\b|\bunsupported\b`)
+	implementerEditRe          = regexp.MustCompile(`(?i)write|edit|replace|create_file|patch`)
+	implementerOverloadBackoff = []time.Duration{2 * time.Second, 5 * time.Second}
 )
 
 type ImplementParams struct {
@@ -48,6 +54,73 @@ func RunImplementer(ctx context.Context, runner Runner, cfg Config, agentDir, mo
 		return runAntigravityImplementer(ctx, runner, modelconfig.AntigravityID(model), prompt, cwd, feed)
 	}
 	return runPiImplementer(ctx, runner, cfg, agentDir, model, prompt, cwd, feed)
+}
+
+func runImplementerWithRetries(ctx context.Context, runner Runner, cfg Config, agentDir, model, prompt, cwd string, feed *Feed) (ImplementResult, error) {
+	result, err := RunImplementer(ctx, runner, cfg, agentDir, model, prompt, cwd, feed)
+	for retry := 0; retry < 2; retry++ {
+		if err != nil || result.OK || result.Killed || result.Edits != 0 || ctx.Err() != nil || !implementerOverloadRe.MatchString(result.Error) {
+			break
+		}
+		var delay time.Duration
+		if retry < len(implementerOverloadBackoff) {
+			delay = implementerOverloadBackoff[retry]
+		}
+		if feed != nil {
+			feed.Add(fmt.Sprintf(ImplementerOverloadRetryFmt, model, delay))
+		}
+		if !waitImplementerRetry(ctx, delay) {
+			break
+		}
+		result, err = RunImplementer(ctx, runner, cfg, agentDir, model, prompt, cwd, feed)
+	}
+	return result, err
+}
+
+func waitImplementerRetry(ctx context.Context, delay time.Duration) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if delay <= 0 {
+		return true
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+type implementerFailure struct {
+	model string
+	err   string
+}
+
+func implementerFailureSummary(failures []implementerFailure) string {
+	if len(failures) == 1 {
+		return failures[0].err
+	}
+	parts := make([]string, 0, len(failures))
+	for _, failure := range failures {
+		parts = append(parts, fmt.Sprintf("%s: %s", failure.model, failure.err))
+	}
+	return strings.Join(parts, "; ")
+}
+
+func withoutSkippedModels(inv inventory.Set, skipped map[string]bool) inventory.Set {
+	if len(skipped) == 0 {
+		return inv
+	}
+	inv.Pi = slices.DeleteFunc(slices.Clone(inv.Pi), func(model ports.Model) bool {
+		return skipped[model.Key()]
+	})
+	inv.Agy = slices.DeleteFunc(slices.Clone(inv.Agy), func(model ports.Model) bool {
+		return skipped[model.Key()]
+	})
+	return inv
 }
 
 func runAntigravityImplementer(ctx context.Context, runner Runner, id, prompt, cwd string, feed *Feed) (ImplementResult, error) {
@@ -149,13 +222,14 @@ func tailRunes(text string, n int) string {
 }
 
 type ImplementWorker struct {
-	deps    Deps
-	mu      sync.Mutex
-	skipped map[string]bool
+	deps          Deps
+	mu            sync.Mutex
+	skipped       map[string]bool
+	skippedModels map[string]bool
 }
 
 func NewImplementWorker(deps Deps) *ImplementWorker {
-	return &ImplementWorker{deps: deps.withDefaults(), skipped: map[string]bool{}}
+	return &ImplementWorker{deps: deps.withDefaults(), skipped: map[string]bool{}, skippedModels: map[string]bool{}}
 }
 
 func (w *ImplementWorker) skipSet() map[string]bool {
@@ -170,6 +244,21 @@ func (w *ImplementWorker) ClearSkipped() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.skipped = map[string]bool{}
+	w.skippedModels = map[string]bool{}
+}
+
+func (w *ImplementWorker) modelSkipSet() map[string]bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make(map[string]bool, len(w.skippedModels))
+	maps.Copy(out, w.skippedModels)
+	return out
+}
+
+func (w *ImplementWorker) skipModel(model string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.skippedModels[model] = true
 }
 
 func (w *ImplementWorker) skipProvider(provider string) {
@@ -220,6 +309,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 	pick := router.PickOptions{Meter: meter}
 	var routed routeTask
 	var decision router.Decision
+	routerDecided := false
 	if w.deps.routingEnabled() {
 		brief := strings.TrimSpace(string(taskBytes)) + "\n\n" + strings.TrimSpace(params.Prompt)
 		routed = w.deps.routeTask(params.RunID, RouterStageExecute, brief, chain)
@@ -229,49 +319,97 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			Demote: routed.exclude,
 			Meter:  meter,
 			Router: func(ctx context.Context, _, text string, keys []string) router.Decision {
-				decision = routed.decide(ctx, w.deps, meter, text, keys)
+				if !routerDecided {
+					decision = routed.decide(ctx, w.deps, meter, text, keys)
+					routerDecided = true
+				}
 				return decision
 			},
 		}
 	}
-	choice, err := router.PickImplementerWith(ctx, cfg, inv, host.Models(), w.deps.Doer, w.deps.Endpoints, skipped, w.geminiCheck, pick)
+	pickModel := func() (router.ImplementerChoice, error) {
+		filtered := withoutSkippedModels(inv, w.modelSkipSet())
+		return router.PickImplementerWith(ctx, cfg, filtered, host.Models(), w.deps.Doer, w.deps.Endpoints, skipped, w.geminiCheck, pick)
+	}
+	choice, err := pickModel()
 	if err != nil {
 		return ToolResult{}, err
 	}
-	if choice.Model == "" {
-		details := map[string]any{"notes": choice.Notes}
-		if routed.key != "" {
-			details["router"] = routed.notes(decision)
-		}
-		return ToolResult{
-			Text:    fmt.Sprintf(NoImplementationModelFmt, strings.Join(choice.Notes, "; ")),
-			Details: details,
-			IsError: true,
-		}, nil
-	}
-	model := choice.Model
-	picked := choice.Notes[len(decision.Notes):]
-	var routerNotes []string
+	var (
+		model       string
+		picked      []string
+		routerNotes []string
+		failures    []implementerFailure
+		feed        *Feed
+		result      ImplementResult
+	)
 	suffix := ""
-	if routed.key != "" {
-		routed.record(w.deps, model)
-		routerNotes = append(routed.notes(decision), picked...)
-		suffix = routerSuffix(routerNotes)
-	}
-	logPath := filepath.Join(run, "04_execute", "output", fmt.Sprintf(ImplementLogFmt, time.Now().UnixMilli()))
-	feed := CreateFeed(host.UI(), w.deps.Widgets, fmt.Sprintf(ImplementerFeedLabelFmt, model), logPath, onUpdate)
-	for _, note := range routerNotes {
-		feed.Add(note)
-	}
-	if routed.key == "" {
-		for _, note := range picked {
-			feed.Add(note)
+	var lastLog int64
+	for attempts := 0; ; attempts++ {
+		if choice.Model == "" {
+			if len(failures) > 0 {
+				break
+			}
+			details := map[string]any{"notes": choice.Notes}
+			if routed.key != "" {
+				details["router"] = routed.notes(decision)
+			}
+			return ToolResult{
+				Text:    fmt.Sprintf(NoImplementationModelFmt, strings.Join(choice.Notes, "; ")),
+				Details: details,
+				IsError: true,
+			}, nil
 		}
-	}
-	result, runErr := RunImplementer(ctx, runner, w.deps.Config, store.AgentDir, model, prompt, cwd, feed)
-	feed.Finish(FeedDone)
-	if runErr != nil {
-		return ToolResult{}, runErr
+		if attempts >= len(chain) {
+			break
+		}
+		model = choice.Model
+		picked = choice.Notes
+		if routed.key != "" {
+			picked = choice.Notes[len(decision.Notes):]
+		}
+		if attempts == 0 && routed.key != "" {
+			routerNotes = append(routed.notes(decision), picked...)
+			suffix = routerSuffix(routerNotes)
+		}
+		if routed.key != "" {
+			routed.record(w.deps, model)
+		}
+		stamp := time.Now().UnixMilli()
+		if stamp <= lastLog {
+			stamp = lastLog + 1
+		}
+		lastLog = stamp
+		logPath := filepath.Join(run, "04_execute", "output", fmt.Sprintf(ImplementLogFmt, stamp))
+		feed = CreateFeed(host.UI(), w.deps.Widgets, fmt.Sprintf(ImplementerFeedLabelFmt, model), logPath, onUpdate)
+		if attempts == 0 && routed.key != "" {
+			for _, note := range routerNotes {
+				feed.Add(note)
+			}
+		} else {
+			for _, note := range picked {
+				feed.Add(note)
+			}
+		}
+		var runErr error
+		result, runErr = runImplementerWithRetries(ctx, runner, w.deps.Config, store.AgentDir, model, prompt, cwd, feed)
+		feed.Finish(FeedDone)
+		if runErr != nil {
+			return ToolResult{}, runErr
+		}
+		if result.OK {
+			break
+		}
+		failures = append(failures, implementerFailure{model: model, err: result.Error})
+		if ctx.Err() == nil && !result.Killed && result.Edits == 0 && (implementerRejectRe.MatchString(result.Error) || implementerOverloadRe.MatchString(result.Error)) {
+			w.skipModel(model)
+			choice, err = pickModel()
+			if err != nil {
+				return ToolResult{}, err
+			}
+			continue
+		}
+		break
 	}
 	status, err := runner.Run(ctx, "git", []string{"status", "--short"}, RunOpts{Cwd: cwd, Timeout: 5 * time.Second, MaxBuffer: 64 * 1024}, nil)
 	if err != nil {
@@ -296,7 +434,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			next = ProviderSkippedNote
 		}
 		return ToolResult{
-			Text:    fmt.Sprintf(ImplementerFailedFmt, model, result.Error, next, feed.Path(), changed) + suffix,
+			Text:    fmt.Sprintf(ImplementerFailedFmt, model, implementerFailureSummary(failures), next, feed.Path(), changed) + suffix,
 			Details: details,
 			IsError: true,
 		}, nil

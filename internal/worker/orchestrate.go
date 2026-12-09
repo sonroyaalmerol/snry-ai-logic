@@ -116,6 +116,12 @@ func (d Deps) inventory(ctx context.Context) inventory.Set {
 		pi, piErr = models.Available(ctx)
 	}
 	agy, agyErr := d.Agy.Models(ctx)
+	pi = slices.DeleteFunc(pi, func(model ports.Model) bool {
+		return d.Config.Models.Excluded(model.Provider)
+	})
+	if d.Config.Models.Excluded(modelconfig.AntigravityProvider) {
+		agy = nil
+	}
 	return inventory.NewSet(pi, piErr, agy, agyErr)
 }
 

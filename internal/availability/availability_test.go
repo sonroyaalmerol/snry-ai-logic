@@ -277,7 +277,7 @@ func TestModelCandidatesAndExtraCap(t *testing.T) {
 		"zai/glm-5.4",
 		"ollama-cloud/mimo-v2.6-flash",
 		"opencode-go/mimo-v2.6-flash",
-	})
+	}, nil)
 	if err != nil {
 		t.Fatalf("PrimaryCandidates err = %v", err)
 	}
@@ -313,23 +313,39 @@ func TestModelCandidatesAndExtraCap(t *testing.T) {
 	}
 }
 
+func TestPrimaryCandidatesExcludeProviders(t *testing.T) {
+	fake := portstest.New(t.TempDir(), t.TempDir())
+	fake.AvailableFn = func(context.Context) ([]ports.Model, error) {
+		return []ports.Model{
+			{Provider: "cloudflare-workers-ai", ID: "clef-flash"},
+			{Provider: "zai", ID: "glm-5.4"},
+		}, nil
+	}
+	candidates, err := PrimaryCandidates(context.Background(), fake.Models(), nil, Endpoints{}, "cloudflare-workers-ai/clef-flash", "cloudflare-workers-ai/clef-flash", []string{"cloudflare-workers-ai/clef-flash", "zai/glm-5.4"}, func(provider string) bool {
+		return provider == "cloudflare-workers-ai"
+	})
+	if err != nil || !slices.Equal(keysOf(candidates), []string{"zai/glm-5.4"}) {
+		t.Fatalf("PrimaryCandidates = (%q, %v)", keysOf(candidates), err)
+	}
+}
+
 func TestPrimaryCandidatesNeedAListedInventory(t *testing.T) {
 	fake := portstest.New(t.TempDir(), t.TempDir())
 	fake.APIKeyFn = func(context.Context, string) (string, error) { return "key", nil }
 	fake.AvailableFn = func(context.Context) ([]ports.Model, error) {
 		return nil, errors.New("models.json: invalid JSON")
 	}
-	candidates, err := PrimaryCandidates(context.Background(), fake.Models(), nil, Endpoints{}, "zai/glm-5.4", "zai/glm-5.4", []string{"ollama-cloud/mimo-v2.6-flash"})
+	candidates, err := PrimaryCandidates(context.Background(), fake.Models(), nil, Endpoints{}, "zai/glm-5.4", "zai/glm-5.4", []string{"ollama-cloud/mimo-v2.6-flash"}, nil)
 	if err == nil || err.Error() != DetailModelsUnavailable+": models.json: invalid JSON" || candidates != nil {
 		t.Fatalf("an inventory the harness could not list must surface its error and offer nothing: (%q, %v)", keysOf(candidates), err)
 	}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	fake.AvailableFn = func(ctx context.Context) ([]ports.Model, error) { return nil, ctx.Err() }
-	if _, err = PrimaryCandidates(cancelled, fake.Models(), nil, Endpoints{}, "a/b", "a/b", nil); !errors.Is(err, context.Canceled) {
+	if _, err = PrimaryCandidates(cancelled, fake.Models(), nil, Endpoints{}, "a/b", "a/b", nil, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("a cancelled listing must surface cancellation: %v", err)
 	}
-	withoutHost, err := PrimaryCandidates(context.Background(), nil, nil, Endpoints{}, "zai/glm-5.4", "zai/glm-5.4", []string{"ollama-cloud/mimo-v2.6-flash"})
+	withoutHost, err := PrimaryCandidates(context.Background(), nil, nil, Endpoints{}, "zai/glm-5.4", "zai/glm-5.4", []string{"ollama-cloud/mimo-v2.6-flash"}, nil)
 	if err != nil || !slices.Equal(keysOf(withoutHost), []string{"zai/glm-5.4"}) {
 		t.Fatalf("without a host only the current model is a candidate, since nothing lists the preferences: (%+v, %v)", keysOf(withoutHost), err)
 	}

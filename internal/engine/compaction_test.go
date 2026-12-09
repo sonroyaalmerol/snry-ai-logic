@@ -36,7 +36,8 @@ type compactEnv struct {
 	doer      availability.Doer
 	endpoints availability.Endpoints
 
-	prefs []string
+	prefs    []string
+	excluded []string
 
 	mu              sync.Mutex
 	zaiUsed         float64
@@ -126,7 +127,7 @@ func (e *compactEnv) listModels(keys ...string) {
 
 func (e *compactEnv) run(ctx context.Context, ev engine.CompactionEvent) engine.CompactionResult {
 	e.t.Helper()
-	return engine.BeforeCompact(ctx, e.fake, e.doer, e.endpoints, e.prefs, ev)
+	return engine.BeforeCompact(ctx, e.fake, e.doer, e.endpoints, e.prefs, e.excluded, ev)
 }
 
 func (e *compactEnv) prefer(keys ...string) {
@@ -665,6 +666,18 @@ func TestBeforeCompactStorageFailureFailsClosed(t *testing.T) {
 	}
 	if e.requestCount() != 0 {
 		t.Fatalf("requests = %d, want 0 when the replacement state cannot be read", e.requestCount())
+	}
+}
+
+func TestBeforeCompactExcludesProviders(t *testing.T) {
+	e := newCompactEnv(t)
+	e.prefer("cloudflare-workers-ai/clef-flash", "zai/custom-a")
+	e.excluded = []string{"cloudflare-workers-ai"}
+	e.setPrimary("other")
+	e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "Kept."}}}
+	res := e.run(context.Background(), manual())
+	if res.Cancel || res.Provider != "zai" || res.ModelID != "custom-a" || e.requestCount() != 1 {
+		t.Fatalf("result = %+v, requests = %d", res, e.requestCount())
 	}
 }
 
