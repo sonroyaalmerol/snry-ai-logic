@@ -11,10 +11,11 @@ const (
 	largerTaskVerbPattern = `\b(?:implement|refactor|redesign|rewrite|migrate|port (?:the|this|that|our|it|all|everything)|debug|investigate|optimize|resolve|overhaul|research|deduplicate|consolidate|nuke|load[- ]balance|cut-?over)\b`
 	scopeWordPattern      = `\b(?:across|entire|whole|everything|significantly|completely|thoroughly)\b|\b(?:all|every) (?:the |our |of the )?(?:services|packages|modules|files|callers|call sites|endpoints|handlers|components|clients|dependencies|tests)\b`
 	largerTaskConjPattern = `\b(?:and|then)\s+(?:add|change|clean up|fix|implement|make|migrate|remove|test|update|verify|wire)\b`
-	modelTokenPattern     = `(?:\b(?:kimi|glm|z\.ai|claude|gpt|gemini|clef|deepseek|qwen|gemma|astra|antigravity|ollama(?:-cloud)?|opencode(?:-go)?|codex|sonnet|opus|haiku|grok|llama|mistral)[\w.-]*\b|[\w.]+[/.-][\w.]+)`
-	gitVerbPattern        = `(?:push|commit|amend|tag|release|cut a release|merge|rebase|cherry-?pick|(?:open|create|make) (?:a )?(?:pr|pull request)|deploy|ship it|publish)\b`
+	modelTokenPattern     = `(?:\b(?:kimi|glm|z\.ai|claude|gpt|gemini|clef|deepseek|qwen|gemma|astra|antigravity|ollama(?:-cloud)?|opencode(?:-go)?|codex|sonnet|opus|haiku|grok|llama|mistral)[\w.-]*\b|[\w.-]+/[\w.-]+)`
+	gitVerbPattern        = `(?:push|commit|amend|tag|release|cut a release|merge|rebase|cherry-?pick|(?:open|create|make) (?:a )?(?:pr|pull request)|deploy|ship it|publish)`
 	stageNamePattern      = `(?:research|design|plan|execute|(?:this|that|the previous|the next|previous|next) stage)`
-	controlVerbPattern    = `(?:pause(?: the workflow)?(?: after this stage)?|stop (?:the workflow|the run|this run|run)|resume|continue the workflow|abort the run|(?:skip(?: ahead)?|jump|go back) to (?:the )?` + stageNamePattern + `|(?:redo|rerun) the ` + stageNamePattern + `)\b`
+	stageMovePattern      = `(?:(?:skip(?: ahead)?|jump|go back) to (?:the )?` + stageNamePattern + `|(?:redo|rerun) the ` + stageNamePattern + `)`
+	controlVerbPattern    = `(?:pause(?: the workflow)?(?: after this stage)?|stop (?:the workflow|the run|this run|run)|resume|continue the workflow|abort the run|` + stageMovePattern + `)\b`
 )
 
 var (
@@ -41,23 +42,28 @@ var (
 	strongGoalRe     = regexp.MustCompile(`(?i)\b(?:bugs?|race conditions?|leaks?|unhandled (?:errors?|contexts?)|deadlocks?|(?:more )?features?(?:/fixes)?)\b`)
 	sentenceBreakRe  = regexp.MustCompile(`[.!?;]\s+`)
 	steerRe          = regexp.MustCompile(`(?i)^(?:(?:please|now|also|and|then|just|always)\s*[,;:]?\s*)*(?:follow|stick to|adhere to|respect|keep to) (?:the|our|my|this) (?:[\w-]+ ){0,2}(?:workflow|plan|process|instructions|rules|guidelines|conventions|style)\b`)
-	configSteerRe    = regexp.MustCompile(`(?i)(?:\b(?:use|switch to|force(?: use)?|try(?: using)?|consider)(?: the| my)? ` + modelTokenPattern + `|\b(?:use|switch to) the default (?:model|provider)\b|\b(?:switch|change|set) (?:the )?(?:default )?(?:model|provider|decider|router|thinking|effort)\b|\b(?:update|edit) my (?:configs?|settings|models\.json)\b)`)
-	gitActionRe      = regexp.MustCompile(actionPrefix + gitVerbPattern)
+	configSteerRe    = regexp.MustCompile(`(?i)(?:\b(?:use|switch to|force(?: use)?|try(?: using)?|consider)(?: the| my)? ` + modelTokenPattern + `|\b(?:use|switch to) the default (?:model|provider)\b|\b(?:switch|change|set) (?:the )?(?:default )?(?:model|provider|thinking|effort)\b|\b(?:switch|change|set) (?:the )?(?:decider|router)(?: model)? to ` + modelTokenPattern + `|\b(?:switch|change|set) (?:the )?(?:decider|router) (?:thinking|effort)\b|\b(?:update|edit) my (?:configs?|settings|models\.json)\b)`)
+	gitActionRe      = regexp.MustCompile(actionPrefix + `(` + gitVerbPattern + `)\b`)
+	gitOpenVerbRe    = regexp.MustCompile(`(?i)^(?:cut a release|ship it|(?:open|create|make) (?:a )?(?:pr|pull request))$`)
+	gitObjectRe      = regexp.MustCompile(`(?i)^\s*(?:it|this|that|them|everything|all|repo|main|master|origin|v?\d[\w.]*|the (?:changes|commits?|branch|pr|pull request|fix(?:es)?|work|release|tag|build|code))\b`)
+	gitTargetRe      = regexp.MustCompile(`(?i)^\s*(?:to|into|on|onto)\s+(?:the\s+)?[\w./-]+`)
+	gitConjRe        = regexp.MustCompile(`(?i)^\s*(?:,\s*)?(?:and|then)\s+`)
 	controlRe        = regexp.MustCompile(actionPrefix + controlVerbPattern)
-	stageNameRe      = regexp.MustCompile(`(?i)\b(?:research|design|plan|execute)\b`)
-	questionOpenRe   = regexp.MustCompile(`(?i)^(?:what|why|how|which|where|when|is there|are there|is it|does|do (?:we|you|i)|did|has|have you|should|considering .* is there)\b`)
+	stageMoveRe      = regexp.MustCompile(actionPrefix + stageMovePattern + `\b`)
+	questionOpenRe   = regexp.MustCompile(`(?i)^(?:what|why|which|is there|are there|is it|does|do (?:we|you|i)|did|has|have you|should (?:we|i|you|it|this|that)|how (?:do|does|did|is|are|was|can|could|should|would|come|many|much)|(?:when|where) (?:is|are|was|does|do|did|will|should|can)|considering .* is there)\b`)
 	requestOpenRe    = regexp.MustCompile(`(?i)^(?:can|could|would|will) you \w+`)
+	imperativeTailRe = regexp.MustCompile(`(?i)[,;]\s*(?:please\s+|now\s+|also\s+|then\s+|just\s+)?(?:add|build|change|clean up|debug|design|fix|implement|improve|investigate|make|migrate|optimize|remove|refactor|replace|resolve|rewrite|solve|update|wire)\b`)
 )
 
 func IsQuestion(input string) bool {
 	text := normalize(input)
-	if requestOpenRe.MatchString(text) {
+	if strings.HasSuffix(text, "?") {
+		return !requestOpenRe.MatchString(text) || !largerSignal(text)
+	}
+	if len(sentenceStarts(text)) != 1 || !questionOpenRe.MatchString(text) || requestOpenRe.MatchString(text) {
 		return false
 	}
-	if strings.HasSuffix(text, "?") {
-		return true
-	}
-	return len(sentenceStarts(text)) == 1 && questionOpenRe.MatchString(text)
+	return !imperativeTailRe.MatchString(text)
 }
 
 func IsSteer(input string) bool {
@@ -70,18 +76,45 @@ func IsSteer(input string) bool {
 
 func IsGitAction(input string) bool {
 	text := normalize(input)
-	if findAt(gitActionRe, text) == nil {
+	if largerSignal(text) {
 		return false
 	}
-	return !largerSignal(text)
+	for _, start := range sentenceStarts(text) {
+		if isGitClause(text[start:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isGitClause(clause string) bool {
+	m := gitActionRe.FindStringSubmatchIndex(clause)
+	if m == nil {
+		return false
+	}
+	if gitOpenVerbRe.MatchString(clause[m[2]:m[3]]) {
+		return true
+	}
+	rest := clause[m[1]:]
+	trimmed := strings.TrimSpace(rest)
+	if trimmed == "" || strings.Trim(trimmed, ".!?;,") == "" {
+		return true
+	}
+	if gitObjectRe.MatchString(rest) || gitTargetRe.MatchString(rest) {
+		return true
+	}
+	if conj := gitConjRe.FindString(rest); conj != "" {
+		return isGitClause(rest[len(conj):])
+	}
+	return false
 }
 
 func IsWorkflowControl(input string) bool {
 	return findAt(controlRe, normalize(input)) != nil
 }
 
-func NamesStage(input string) bool {
-	return stageNameRe.MatchString(normalize(input))
+func RequestsStageMove(input string) bool {
+	return findAt(stageMoveRe, normalize(input)) != nil
 }
 
 func NeverStarts(input string) bool {

@@ -508,12 +508,12 @@ func TestBindStageWorkerKeepsAnExplicitModelThroughResearch(t *testing.T) {
 }
 
 func TestGuardrails_IsQuestion(t *testing.T) {
-	for _, input := range []string{"how would you refactor the backup scheduler?", "  is this done?  ", "\nreally?\n", "?", "how would you refactor the backup scheduler", "what do i need to run for you to have libraries", "considering our current architecture is there still a point in using a good model"} {
+	for _, input := range []string{"how would you refactor the backup scheduler?", "  is this done?  ", "\nreally?\n", "?", "how would you refactor the backup scheduler", "what do i need to run for you to have libraries", "considering our current architecture is there still a point in using a good model", "can you explain how the router works?", "how does the decider pick a stage", "what does NeverStarts do"} {
 		if !IsQuestion(input) {
 			t.Errorf("IsQuestion(%q) = false, want true", input)
 		}
 	}
-	for _, input := range []string{"what? now", "done", "? maybe", "", "can you check why the build fails", "could you fix the scheduler", "can you wire up opentelemetry tracing through all the services?", "why did you use kimi? optimize the logic instead"} {
+	for _, input := range []string{"what? now", "done", "? maybe", "", "can you check why the build fails", "could you fix the scheduler", "can you wire up opentelemetry tracing through all the services?", "why did you use kimi? optimize the logic instead", "should be fine, implement the cache", "how about we refactor the router across all packages", "when the decider vetoes, fall back to the regex", "why is this slow, optimize it across all packages"} {
 		if IsQuestion(input) {
 			t.Errorf("IsQuestion(%q) = true, want false", input)
 		}
@@ -545,6 +545,11 @@ func TestIsSteer(t *testing.T) {
 		{"considering our current architecture is there still a point in using a good model", false},
 		{"use go 1.27 for everything and update all dependencies", false},
 		{"continue", false},
+		{"use errors.Is instead of == in the store", false},
+		{"switch to non-blocking sockets in the server", false},
+		{"change the router so jumps respect pause", false},
+		{"switch the decider to clef", true},
+		{"use opencode-go/deepseek-v4.1-flash", true},
 	}
 	for _, tc := range cases {
 		if got := IsSteer(tc.input); got != tc.want {
@@ -578,6 +583,20 @@ func TestIsGitAction(t *testing.T) {
 		{"the deploy pipeline is broken", false},
 		{"deployments are failing", false},
 		{"did you push this already to remote repo?", false},
+		{"push", true},
+		{"commit the changes", true},
+		{"push to origin", true},
+		{"merge it into main", true},
+		{"tag v1.2.0 and push", true},
+		{"cut a release", true},
+		{"open a PR for this", true},
+		{"deploy it to prod", true},
+		{"just commit", true},
+		{"merge the two config loaders into one", false},
+		{"release the lock before calling flush", false},
+		{"push the validation down into the parser", false},
+		{"tag each span with the run id", false},
+		{"deploy the new handler behind a feature flag", false},
 	}
 	for _, tc := range cases {
 		if got := IsGitAction(tc.input); got != tc.want {
@@ -618,15 +637,15 @@ func TestIsWorkflowControl(t *testing.T) {
 	}
 }
 
-func TestNamesStage(t *testing.T) {
-	for _, input := range []string{"skip to execute", "the plan looks good", "redo the research stage", "go back to design"} {
-		if !NamesStage(input) {
-			t.Errorf("NamesStage(%q) = false, want true", input)
+func TestRequestsStageMove(t *testing.T) {
+	for _, input := range []string{"skip to execute", "go back to the previous stage", "redo the plan", "jump to design"} {
+		if !RequestsStageMove(input) {
+			t.Errorf("RequestsStageMove(%q) = false, want true", input)
 		}
 	}
-	for _, input := range []string{"pause the workflow", "stop the run", "resume", "continue"} {
-		if NamesStage(input) {
-			t.Errorf("NamesStage(%q) = true, want false", input)
+	for _, input := range []string{"pause", "pause the workflow", "stop the run", "resume", "continue the workflow", "abort the run"} {
+		if RequestsStageMove(input) {
+			t.Errorf("RequestsStageMove(%q) = true, want false", input)
 		}
 	}
 }
