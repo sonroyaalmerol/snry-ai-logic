@@ -31,6 +31,9 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 	ui := e.host.UI()
 	switch action := router.DecideStage(cfg.Thresholds(), verdict, live, marker.Stage); action.Kind {
 	case router.ActionJump:
+		if workflow.IsWorkflowControl(ev.Text) && !workflow.RequestsStageMove(ev.Text) {
+			return InputResult{}, false
+		}
 		text := ev.Text
 		if err := e.jumpLocked(marker, action.Stage, &text); err != nil {
 			return InputResult{}, false
@@ -38,7 +41,7 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRouterSwitchingFmt, workflow.Stages[action.Stage].Label))
 		return InputResult{Action: InputHandled, SendAfter: &ports.SendSpec{Text: NextAuto, Opts: ports.SendOpts{ExpandTemplates: true}}}, true
 	case router.ActionStart:
-		if workflow.IsQuestion(ev.Text) || workflow.IsSteer(ev.Text) {
+		if workflow.NeverStarts(ev.Text) {
 			return InputResult{}, false
 		}
 		if !e.inGit(ctx, sess.Cwd()) {
@@ -49,7 +52,7 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRouterStartingFmt, workflow.Stages[action.Stage].Label))
 		return InputResult{Action: InputHandled, SendAfter: dispatchSpec()}, true
 	case router.ActionVeto:
-		if !live && e.afterCompletedRun() && workflow.ShouldStartFollowUpWith(ev.Text, e.currentPreset().IntentVerbs) {
+		if !live && e.afterCompletedRun() && !workflow.NeverStarts(ev.Text) && workflow.ShouldStartFollowUpWith(ev.Text, e.currentPreset().IntentVerbs) {
 			return InputResult{}, false
 		}
 		return InputResult{}, true

@@ -28,6 +28,10 @@ func verdictReply(body string) func(context.Context, ports.CompleteRequest) (por
 }
 
 func (e *env) routed(primary *modelconfig.PrimaryRouter, reply func(context.Context, ports.CompleteRequest) (ports.CompleteResponse, error)) *decider {
+	return e.routedWith("zai/glm-5.3-flash", primary, reply)
+}
+
+func (e *env) routedWith(model string, primary *modelconfig.PrimaryRouter, reply func(context.Context, ports.CompleteRequest) (ports.CompleteResponse, error)) *decider {
 	e.t.Helper()
 	if primary == nil {
 		primary = &modelconfig.PrimaryRouter{Enabled: true}
@@ -39,7 +43,7 @@ func (e *env) routed(primary *modelconfig.PrimaryRouter, reply func(context.Cont
 		return reply(ctx, req)
 	}
 	cfg := modelconfig.Config{}
-	cfg.Router = &modelconfig.Router{Enabled: true, Decider: "zai/glm-5.3-flash", Primary: primary}
+	cfg.Router = &modelconfig.Router{Enabled: true, Decider: model, Primary: primary}
 	e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
 	return d
 }
@@ -316,6 +320,85 @@ func TestRouter_SteersNeverStartARun(t *testing.T) {
 		}
 		e.expectNoSetModel()
 	})
+}
+
+func TestRouter_NeverStartIntents(t *testing.T) {
+	cases := []struct{ name, text string }{
+		{"git", "push it"},
+		{"git chain", "commit and push the changes"},
+		{"control", "pause the workflow"},
+		{"control redo", "redo the plan"},
+		{"config", "use kimi this time"},
+		{"config provider", "switch provider to z.ai"},
+	}
+	for i, tc := range cases {
+		model := fmt.Sprintf("zai/glm-5.3-flash-intent-%d", i)
+		t.Run(tc.name+" fresh", func(t *testing.T) {
+			e := newEnv(t)
+			d := e.routedWith(model, nil, verdictReply(`{"f":0.1,"s":"e","sp":0.9}`))
+			e.engine.OnSessionStart(e.ctx)
+			e.passthrough(engine.InputEvent{Text: tc.text, Source: "interactive"})
+			if d.calls != 1 || len(e.fake.Notifies) != 0 || len(e.runIDs()) != 0 {
+				t.Fatalf("%q must not start: calls %d notifies %+v runs %v", tc.text, d.calls, e.fake.Notifies, e.runIDs())
+			}
+			e.expectNoSetModel()
+		})
+		t.Run(tc.name+" after done", func(t *testing.T) {
+			e := newEnv(t)
+			d := e.routedWith(model+"-done", nil, verdictReply(`{"f":0.1,"s":"n","sp":0.9}`))
+			id := e.startResearch(startPrompt)
+			e.advanceTo(workflow.StageExecute)
+			e.receipt(id, "implement", e.store.ArtifactPath(id, 3))
+			e.handoff("# Executed", "done")
+			e.nextAuto()
+			e.fake.SetIdle(true)
+			e.passthrough(engine.InputEvent{Text: tc.text, Source: "interactive"})
+			if d.calls != 1 || len(e.runIDs()) != 1 {
+				t.Fatalf("%q after a done run must not start: calls %d runs %v", tc.text, d.calls, e.runIDs())
+			}
+			e.expectNoSetModel()
+		})
+	}
+}
+
+func TestRouter_WorkflowControlOnlyJumpsOnStageMoves(t *testing.T) {
+	e := newEnv(t)
+	replies := map[string]string{
+		"pause the workflow":            `{"f":0.05,"s":"e","sp":0.95}`,
+		"skip to execute":               `{"f":0.05,"s":"e","sp":0.95}`,
+		"go back to the previous stage": `{"f":0.05,"s":"d","sp":0.95}`,
+	}
+	d := e.routedWith("zai/glm-5.3-flash-jump", nil, func(_ context.Context, req ports.CompleteRequest) (ports.CompleteResponse, error) {
+		for key, body := range replies {
+			if strings.Contains(req.Messages[0].Content, key) {
+				return verdictReply(body)(nil, req)
+			}
+		}
+		return ports.CompleteResponse{}, fmt.Errorf("unexpected prompt %q", req.Messages[0].Content)
+	})
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StagePlan)
+
+	e.passthrough(engine.InputEvent{Text: "pause the workflow", Source: "interactive"})
+	if st := e.readState(id); st.Jump != nil || st.Stage != workflow.StagePlan || len(e.fake.Notifies) != 0 {
+		t.Fatalf("pause must not jump: state %+v notifies %+v", st, e.fake.Notifies)
+	}
+
+	want := engine.InputResult{Action: engine.InputHandled, SendAfter: &ports.SendSpec{Text: "/mwp-next --auto", Opts: ports.SendOpts{ExpandTemplates: true}}}
+	expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: "skip to execute", Source: "interactive"}), want)
+	if st := e.readState(id); st.Jump == nil || *st.Jump != workflow.StageExecute || st.Stage != workflow.StagePlan {
+		t.Fatalf("skip to execute must jump: state %+v", st)
+	}
+	must(t, e.engine.RunCommand(e.ctx, "mwp-next", "--auto"))
+
+	expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: "go back to the previous stage", Source: "interactive"}), want)
+	if st := e.readState(id); st.Jump == nil || *st.Jump != workflow.StageDesign || st.Stage != workflow.StageExecute {
+		t.Fatalf("go back must jump: state %+v", st)
+	}
+	if d.calls != 3 {
+		t.Fatalf("decider calls = %d, want 3", d.calls)
+	}
+	e.expectNoSetModel()
 }
 
 func TestRouter_VetoSuppressesTheRegexAutoStart(t *testing.T) {
