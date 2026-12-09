@@ -234,6 +234,88 @@ func TestRouter_StartsAtTheRoutedStage(t *testing.T) {
 		}
 		e.expectNoSetModel()
 	})
+	t.Run("execute without findings starts at research", func(t *testing.T) {
+		e := newEnv(t)
+		d := e.routed(nil, verdictReply(`{"f":0.1,"s":"e","sp":0.9}`))
+		e.engine.OnSessionStart(e.ctx)
+		prompt := "Fix the retry delays across the shared scheduler providers"
+		expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}), engine.InputResult{Action: engine.InputHandled, SendAfter: &ports.SendSpec{Text: "/mwp", Opts: ports.SendOpts{ExpandTemplates: true}}})
+		e.expectNotify("info", "router: opening a fresh Research session for this prompt.")
+		if d.calls != 1 {
+			t.Fatalf("decider calls = %d, want 1", d.calls)
+		}
+		must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
+		id := e.runID()
+		if got := readFile(t, filepath.Join(e.store.RunDir(id), "task.md")); got != prompt+"\n" {
+			t.Fatalf("task.md = %q", got)
+		}
+		e.beginStage()
+		e.expectStatus("MWP " + id + ": Research")
+		if marker := e.marker(); marker.ID != id || marker.Stage != workflow.StageResearch || marker.Primary == nil || marker.Primary.ID != "glm-5.4" {
+			t.Fatalf("marker = %+v", marker)
+		}
+		e.expectNoSetModel()
+	})
+	t.Run("plan without findings starts at research", func(t *testing.T) {
+		e := newEnv(t)
+		d := e.routed(nil, verdictReply(`{"f":0.1,"s":"p","sp":0.9}`))
+		e.engine.OnSessionStart(e.ctx)
+		prompt := "Wire the scheduler to the shared retry budget"
+		expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}), engine.InputResult{Action: engine.InputHandled, SendAfter: &ports.SendSpec{Text: "/mwp", Opts: ports.SendOpts{ExpandTemplates: true}}})
+		e.expectNotify("info", "router: opening a fresh Research session for this prompt.")
+		if d.calls != 1 {
+			t.Fatalf("decider calls = %d, want 1", d.calls)
+		}
+		must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
+		id := e.runID()
+		if got := readFile(t, filepath.Join(e.store.RunDir(id), "task.md")); got != prompt+"\n" {
+			t.Fatalf("task.md = %q", got)
+		}
+		e.beginStage()
+		e.expectStatus("MWP " + id + ": Research")
+		if marker := e.marker(); marker.ID != id || marker.Stage != workflow.StageResearch || marker.Primary == nil || marker.Primary.ID != "glm-5.4" {
+			t.Fatalf("marker = %+v", marker)
+		}
+		e.expectNoSetModel()
+	})
+	t.Run("follow-up keeps the routed stage", func(t *testing.T) {
+		e := newEnv(t)
+		d := e.routed(nil, verdictReply(`{"f":0.1,"s":"e","sp":0.9}`))
+		id := e.startResearch(startPrompt)
+		e.advanceTo(workflow.StageExecute)
+		e.receipt(id, "implement", e.store.ArtifactPath(id, workflow.StageExecute))
+		e.handoff("# Executed", "done")
+		e.nextAuto()
+		e.fake.SetIdle(true)
+
+		prompt := "Clear the leftover quota risks across the scheduler retry paths"
+		expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}), engine.InputResult{Action: engine.InputHandled, SendAfter: &ports.SendSpec{Text: "/mwp", Opts: ports.SendOpts{ExpandTemplates: true}}})
+		e.expectNotify("info", "router: opening a fresh Execute session for this prompt.")
+		if d.calls != 1 {
+			t.Fatalf("decider calls = %d, want 1", d.calls)
+		}
+		must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
+		runs := e.runIDs()
+		if len(runs) != 2 {
+			t.Fatalf("runs = %v, want a follow-up run", runs)
+		}
+		next := runs[0]
+		if next == id {
+			next = runs[1]
+		}
+		if got := readFile(t, e.store.ArtifactPath(next, workflow.StagePlan)); got != engine.RoutedFollowupContext+"\n" {
+			t.Fatalf("plan.md seed = %q, want the follow-up context", got)
+		}
+		if got := readFile(t, filepath.Join(e.store.RunDir(next), "prior.md")); got != "# Executed\n" {
+			t.Fatalf("prior.md = %q", got)
+		}
+		e.beginStage()
+		e.expectStatus("MWP " + next + ": Execute")
+		if marker := e.marker(); marker.ID != next || marker.Stage != workflow.StageExecute {
+			t.Fatalf("marker = %+v, want Execute", marker)
+		}
+		e.expectNoSetModel()
+	})
 	t.Run("no git head", func(t *testing.T) {
 		e := newEnv(t)
 		d := e.routed(nil, verdictReply(`{"f":0.1,"s":"r","sp":0.9}`))

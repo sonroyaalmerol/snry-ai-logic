@@ -47,9 +47,17 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 		if !e.inGit(ctx, sess.Cwd()) {
 			return InputResult{}, false
 		}
-		seed := RoutedContext
-		e.setQueued(&queuedTask{Task: ev.Text, SessionID: sess.SessionID(), Prior: e.priorContext(), Stage: action.Stage, Context: &seed})
-		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRouterStartingFmt, workflow.Stages[action.Stage].Label))
+		prior := e.priorContext()
+		stage := action.Stage
+		seed := RoutedFollowupContext
+		if prior == nil {
+			seed = RoutedContext
+			if stage > workflow.StageDesign {
+				stage = workflow.StageResearch
+			}
+		}
+		e.setQueued(&queuedTask{Task: ev.Text, SessionID: sess.SessionID(), Prior: prior, Stage: stage, Context: &seed})
+		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRouterStartingFmt, workflow.Stages[stage].Label))
 		return InputResult{Action: InputHandled, SendAfter: dispatchSpec()}, true
 	case router.ActionVeto:
 		if !live && e.afterCompletedRun() && !workflow.NeverStarts(ev.Text) && workflow.ShouldStartFollowUpWith(ev.Text, e.currentPreset().IntentVerbs) {

@@ -68,6 +68,7 @@ const (
 	NotifyRouterSwitchingFmt = "router: switching to %s for this prompt."
 	NotifyRouterStartingFmt  = "router: opening a fresh %s session for this prompt."
 	RoutedContext            = "Auto-routed by the router from the operator's prompt; no prior findings exist. The task is the brief."
+	RoutedFollowupContext    = "Auto-routed by the router as a follow-up; the prior run's final handoff (prior.md) holds the findings. The task is the brief."
 
 	OverrideNoteFmt = "- (%s) %s\n"
 	SteerOverride   = "Operator override: %s"
