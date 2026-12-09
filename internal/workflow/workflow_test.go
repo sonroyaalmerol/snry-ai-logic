@@ -597,6 +597,10 @@ func TestIsGitAction(t *testing.T) {
 		{"push the validation down into the parser", false},
 		{"tag each span with the run id", false},
 		{"deploy the new handler behind a feature flag", false},
+		{"Add a retry queue to the uploader with backoff. Then commit and push.", false},
+		{"Wire the new cache into the session store. After that push it.", false},
+		{"looks good. push it", true},
+		{"ok, commit and push the changes", true},
 	}
 	for _, tc := range cases {
 		if got := IsGitAction(tc.input); got != tc.want {

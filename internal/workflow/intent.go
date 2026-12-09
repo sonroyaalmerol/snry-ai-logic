@@ -80,11 +80,20 @@ func IsGitAction(input string) bool {
 		return false
 	}
 	for _, start := range sentenceStarts(text) {
-		if isGitClause(text[start:]) {
+		if isGitClause(text[start:]) && leadAcks(text[:start]) {
 			return true
 		}
 	}
 	return false
+}
+
+func leadAcks(prefix string) bool {
+	for _, part := range sentenceBreakRe.Split(prefix, -1) {
+		if len(strings.Fields(part)) > 3 {
+			return false
+		}
+	}
+	return true
 }
 
 func isGitClause(clause string) bool {
