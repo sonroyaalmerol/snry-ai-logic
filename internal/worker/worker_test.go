@@ -328,6 +328,10 @@ func TestPiAgentDirOverride(t *testing.T) {
 			scoutExt := filepath.Join(source, "extensions", "agy-worker", "scout.ts")
 			ollamaExt := filepath.Join(source, "git", "github.com", "fgrehm", "pi-ollama-cloud", "index.ts")
 			authLink := filepath.Join(source, "auth.json")
+			models := filepath.Join(source, "models.json")
+			if tc.name == "override" {
+				write(t, models, "{}")
+			}
 			cfg := tc.cfg(piDir)
 			runner := &workertest.Runner{}
 			runner.Handler = func(call workertest.Call) (worker.Result, error) {
@@ -340,6 +344,15 @@ func TestPiAgentDirOverride(t *testing.T) {
 				}
 				if link != authLink {
 					return worker.Result{}, errors.New("auth link: " + link)
+				}
+				path := filepath.Join(call.Args[1], "models.json")
+				if tc.name == "override" {
+					link, err := os.Readlink(path)
+					if err != nil || link != models {
+						t.Fatalf("models link = %q, %v; want %q", link, err, models)
+					}
+				} else if _, err := os.Lstat(path); !os.IsNotExist(err) {
+					t.Fatalf("unexpected models link: %v", err)
 				}
 				return workertest.OK(scoutReply), nil
 			}

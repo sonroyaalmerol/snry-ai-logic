@@ -250,7 +250,17 @@ func writePiConfig(config, agentDir, settings string) error {
 	if err := writeFile0600(filepath.Join(config, "settings.json"), []byte(settings)); err != nil {
 		return err
 	}
-	return os.Symlink(filepath.Join(agentDir, "auth.json"), filepath.Join(config, "auth.json"))
+	if err := os.Symlink(filepath.Join(agentDir, "auth.json"), filepath.Join(config, "auth.json")); err != nil {
+		return err
+	}
+	models := filepath.Join(agentDir, "models.json")
+	if _, err := os.Stat(models); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	return os.Symlink(models, filepath.Join(config, "models.json"))
 }
 
 func writeFile0600(path string, data []byte) error {
