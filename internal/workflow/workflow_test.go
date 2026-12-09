@@ -472,12 +472,12 @@ func TestBindStageWorkerKeepsAnExplicitModelThroughResearch(t *testing.T) {
 }
 
 func TestGuardrails_IsQuestion(t *testing.T) {
-	for _, input := range []string{"how would you refactor the backup scheduler?", "  is this done?  ", "\nreally?\n", "?"} {
+	for _, input := range []string{"how would you refactor the backup scheduler?", "  is this done?  ", "\nreally?\n", "?", "how would you refactor the backup scheduler", "what do i need to run for you to have libraries", "considering our current architecture is there still a point in using a good model"} {
 		if !IsQuestion(input) {
 			t.Errorf("IsQuestion(%q) = false, want true", input)
 		}
 	}
-	for _, input := range []string{"how would you refactor the backup scheduler", "what? now", "done", "? maybe", ""} {
+	for _, input := range []string{"what? now", "done", "? maybe", "", "can you check why the build fails", "could you fix the scheduler", "can you wire up opentelemetry tracing through all the services?", "why did you use kimi? optimize the logic instead"} {
 		if IsQuestion(input) {
 			t.Errorf("IsQuestion(%q) = true, want false", input)
 		}
@@ -495,10 +495,129 @@ func TestIsSteer(t *testing.T) {
 		{"i want us to follow this paper: https://x", false},
 		{"fix the scheduler", false},
 		{"follow up on the failing tests later?", false},
+		{"force use z.ai instead", true},
+		{"switch provider to z.ai", true},
+		{"use kimi this time", true},
+		{"use the default model for the plan stage", true},
+		{"now, i want to override workers to use deepseek v4.1 exclusively in my config temporarily", true},
+		{"try using antigravity for worker this time", true},
+		{"consider qwen4 as well", true},
+		{"update my configs", true},
+		{"please update my configs so i can try it myself", true},
+		{"use glm this time and implement the retry queue", false},
+		{"switch the provider abstraction to an interface across all clients", false},
+		{"considering our current architecture is there still a point in using a good model", false},
+		{"use go 1.27 for everything and update all dependencies", false},
+		{"continue", false},
 	}
 	for _, tc := range cases {
 		if got := IsSteer(tc.input); got != tc.want {
 			t.Fatalf("IsSteer(%q) = %v, want %v", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestIsGitAction(t *testing.T) {
+	cases := []struct {
+		input string
+		want  bool
+	}{
+		{"push it", true},
+		{"push repo", true},
+		{"go ahead and push", true},
+		{"commit", true},
+		{"commit and push the changes", true},
+		{"just commit the code you don't own for this if you think it is appropriate", true},
+		{"make sure to deploy the fix", true},
+		{"let's deploy it to our own so i can test it", true},
+		{"open a pr for this branch", true},
+		{"cut a release and tag main", true},
+		{"merge this into main and publish", true},
+		{"ship it", true},
+		{"push to github repo and create a PR without description and wait for CI to go green", true},
+		{"resolve all issues first ten push", false},
+		{"i want you to resolve the remaining risks. then make sure to push all changes afterwards and create a gh pr", false},
+		{"migrate the deploy pipeline to k8s across all services", false},
+		{"commit after each fix and refactor the router across all packages", false},
+		{"the deploy pipeline is broken", false},
+		{"deployments are failing", false},
+		{"did you push this already to remote repo?", false},
+	}
+	for _, tc := range cases {
+		if got := IsGitAction(tc.input); got != tc.want {
+			t.Fatalf("IsGitAction(%q) = %v, want %v", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestIsWorkflowControl(t *testing.T) {
+	cases := []struct {
+		input string
+		want  bool
+	}{
+		{"pause", true},
+		{"pause the workflow", true},
+		{"pause after this stage", true},
+		{"now, pause the workflow after this stage", true},
+		{"stop the workflow", true},
+		{"stop the run", true},
+		{"resume", true},
+		{"continue the workflow", true},
+		{"abort the run", true},
+		{"skip to execute", true},
+		{"skip ahead to plan", true},
+		{"jump to design", true},
+		{"go back to design and pick a different approach", true},
+		{"redo the plan", true},
+		{"rerun the research stage", true},
+		{"continue", false},
+		{"let's continue with the implementation", false},
+		{"the plan looks good", false},
+		{"stop wasting tokens on this task", false},
+	}
+	for _, tc := range cases {
+		if got := IsWorkflowControl(tc.input); got != tc.want {
+			t.Fatalf("IsWorkflowControl(%q) = %v, want %v", tc.input, got, tc.want)
+		}
+	}
+}
+
+func TestNamesStage(t *testing.T) {
+	for _, input := range []string{"skip to execute", "the plan looks good", "redo the research stage", "go back to design"} {
+		if !NamesStage(input) {
+			t.Errorf("NamesStage(%q) = false, want true", input)
+		}
+	}
+	for _, input := range []string{"pause the workflow", "stop the run", "resume", "continue"} {
+		if NamesStage(input) {
+			t.Errorf("NamesStage(%q) = true, want false", input)
+		}
+	}
+}
+
+func TestNeverStarts(t *testing.T) {
+	cases := []struct {
+		input string
+		want  bool
+	}{
+		{"push it", true},
+		{"use kimi this time", true},
+		{"pause the workflow", true},
+		{"redo the plan", true},
+		{"switch provider to z.ai", true},
+		{"what are the remaining risks?", true},
+		{"why did you use kimi for research", true},
+		{"migrate the deploy pipeline to k8s across all services", false},
+		{"commit after each fix and refactor the router across all packages", false},
+		{"use glm this time and implement the retry queue", false},
+		{"switch the provider abstraction to an interface across all clients", false},
+		{"can you check why the build fails", false},
+		{"continue", false},
+		{"implement the router changes and add tests", false},
+	}
+	for _, tc := range cases {
+		if got := NeverStarts(tc.input); got != tc.want {
+			t.Fatalf("NeverStarts(%q) = %v, want %v", tc.input, got, tc.want)
 		}
 	}
 }
