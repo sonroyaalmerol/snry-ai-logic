@@ -246,6 +246,20 @@ func providerExtension(model, extension string) []string {
 	return nil
 }
 
+func (c Config) limitsArgs(piDir, model string) ([]string, []string) {
+	for _, dir := range []string{filepath.Dir(c.scoutExtension(piDir)), filepath.Join(piDir, "extensions", "snry-mwp-pi")} {
+		path := filepath.Join(dir, "limits.ts")
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			var env []string
+			if n := c.Models.MaxTokensFor(model); n > 0 {
+				env = []string{"SNRY_MWP_MAX_TOKENS=" + strconv.Itoa(n)}
+			}
+			return []string{"--extension", path}, env
+		}
+	}
+	return nil, nil
+}
+
 func writePiConfig(config, agentDir, settings string) error {
 	if err := writeFile0600(filepath.Join(config, "settings.json"), []byte(settings)); err != nil {
 		return err
@@ -295,6 +309,8 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, agentDir, model, t
 	}
 	args := []string{"--agent-dir", config, "--no-approve", "--no-extensions"}
 	args = append(args, providerExtension(model, cfg.ollamaExtension(piDir))...)
+	limits, env := cfg.limitsArgs(piDir, model)
+	args = append(args, limits...)
 	args = append(args,
 		"--extension", cfg.scoutExtension(piDir),
 		"--no-mcp", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-session",
@@ -312,7 +328,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, agentDir, model, t
 	} else {
 		onLine = col.line
 	}
-	result, err := runner.Run(ctx, cfg.piBinary(), args, RunOpts{Cwd: strings.TrimSpace(git.Stdout), Timeout: scoutTimeout, Idle: scoutIdle, MaxBuffer: scoutMaxBuffer}, onLine)
+	result, err := runner.Run(ctx, cfg.piBinary(), args, RunOpts{Env: env, Cwd: strings.TrimSpace(git.Stdout), Timeout: scoutTimeout, Idle: scoutIdle, MaxBuffer: scoutMaxBuffer}, onLine)
 	if err != nil {
 		return Result{}, err
 	}

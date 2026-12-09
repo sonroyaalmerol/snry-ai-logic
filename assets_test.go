@@ -13,6 +13,7 @@ var embedded = []string{
 	"adapters/agy/rules/mwp.md",
 	"adapters/pi/bin.ts",
 	"adapters/pi/index.ts",
+	"adapters/pi/limits.ts",
 	"adapters/pi/package.json",
 	"adapters/pi/scout.ts",
 	"workflows/mwp/CONTEXT.md",

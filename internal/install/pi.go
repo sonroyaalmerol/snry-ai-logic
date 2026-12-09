@@ -15,7 +15,7 @@ const (
 )
 
 var (
-	adapterFiles  = []string{"index.ts", "scout.ts", "bin.ts", "package.json"}
+	adapterFiles  = []string{"index.ts", "scout.ts", "limits.ts", "bin.ts", "package.json"}
 	ErrNoAgentDir = errors.New("cannot determine the agent directory; pass --agent-dir")
 )
 

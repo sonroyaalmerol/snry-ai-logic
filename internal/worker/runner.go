@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -19,6 +21,7 @@ const (
 )
 
 type RunOpts struct {
+	Env       []string
 	Cwd       string
 	Timeout   time.Duration
 	Idle      time.Duration
@@ -56,8 +59,13 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 	cmd := exec.Command(name, args...)
 	cmd.Dir = opts.Cwd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if r.Env != nil {
-		cmd.Env = r.Env
+	cmd.Env = r.Env
+	if len(opts.Env) > 0 {
+		base := r.Env
+		if base == nil {
+			base = os.Environ()
+		}
+		cmd.Env = append(slices.Clone(base), opts.Env...)
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

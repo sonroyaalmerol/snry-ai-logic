@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -294,7 +295,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 	if !slices.Equal(pi.Args[:len(pi.Args)-1], wantPi) {
 		t.Fatalf("pi argv = %q", pi.Args)
 	}
-	if pi.Opts != (worker.RunOpts{Cwd: e.repo, Timeout: 10 * time.Minute, Idle: 90 * time.Second, MaxBuffer: 4 * 1024 * 1024}) {
+	if !reflect.DeepEqual(pi.Opts, worker.RunOpts{Cwd: e.repo, Timeout: 10 * time.Minute, Idle: 90 * time.Second, MaxBuffer: 4 * 1024 * 1024}) {
 		t.Fatalf("pi opts = %+v", pi.Opts)
 	}
 	wantTask := fmt.Sprintf(worker.BaseTaskFmt, reviewTask) + fmt.Sprintf(worker.StageContractFmt, "REVIEW CONTRACT: review only.") + fmt.Sprintf(worker.ImplementationHandoffFmt, "Test scope: retry.go") + fmt.Sprintf(worker.ScopedDiffReviewFmt, reviewDiff)
@@ -307,7 +308,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 	if _, err := os.Stat(config); !os.IsNotExist(err) {
 		t.Fatalf("scout config dir %s should be removed", config)
 	}
-	if calls[0].Opts != (worker.RunOpts{Timeout: 6 * time.Second, MaxBuffer: 32 * 1024}) {
+	if !reflect.DeepEqual(calls[0].Opts, worker.RunOpts{Timeout: 6 * time.Second, MaxBuffer: 32 * 1024}) {
 		t.Fatalf("usage opts = %+v", calls[0].Opts)
 	}
 
@@ -348,7 +349,7 @@ func TestGuardrails_AgyWorkerStagedReview(t *testing.T) {
 	if !slices.Equal(agyArgs, wantAgy) {
 		t.Fatalf("agy argv = %q", agyArgs)
 	}
-	if last.Opts != (worker.RunOpts{Cwd: e.repo, Timeout: 175 * time.Second, MaxBuffer: 8 * 1024 * 1024}) {
+	if !reflect.DeepEqual(last.Opts, worker.RunOpts{Cwd: e.repo, Timeout: 175 * time.Second, MaxBuffer: 8 * 1024 * 1024}) {
 		t.Fatalf("agy opts = %+v", last.Opts)
 	}
 	if !strings.Contains(exhausted.Text, "429") {

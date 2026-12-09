@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -390,6 +391,33 @@ func TestPiAgentDirOverride(t *testing.T) {
 	}
 }
 
+func TestPiWorkerLimits(t *testing.T) {
+	const model = "provider/model"
+	dir := t.TempDir()
+	cfg := worker.Config{Models: modelconfig.Config{MaxTokens: map[string]int{model: 4096}}}
+	limits := filepath.Join(dir, "extensions", "snry-mwp-pi", "limits.ts")
+	runner := &workertest.Runner{}
+	for _, installed := range []bool{false, true} {
+		if installed {
+			write(t, limits, "")
+		}
+		runner.Handler = func(call workertest.Call) (worker.Result, error) {
+			if call.Name == "git" {
+				return workertest.OK(dir), nil
+			}
+			i := slices.Index(call.Args, limits)
+			if installed && (i < 1 || call.Args[i-1] != "--extension" || !slices.Equal(call.Opts.Env, []string{"SNRY_MWP_MAX_TOKENS=4096"})) || !installed && (i >= 0 || len(call.Opts.Env) != 0) {
+				t.Fatalf("installed=%v: argv=%q env=%q", installed, call.Args, call.Opts.Env)
+			}
+			return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"ok"}]}}`), nil
+		}
+		_, err := worker.RunScout(context.Background(), runner, cfg, dir, model, "task", dir, "", nil)
+		must(t, err)
+		_, err = worker.RunImplementer(context.Background(), runner, cfg, dir, model, "task", dir, nil)
+		must(t, err)
+	}
+}
+
 func TestRunImplementerArgv(t *testing.T) {
 	agentDir := t.TempDir()
 	write(t, filepath.Join(agentDir, "auth.json"), "{}")
@@ -423,7 +451,7 @@ func TestRunImplementerArgv(t *testing.T) {
 	if !slices.Equal(call.Args, want) {
 		t.Fatalf("argv = %q", call.Args)
 	}
-	if call.Opts != (worker.RunOpts{Cwd: "/cwd", Timeout: 40 * time.Minute, MaxBuffer: 64 * 1024 * 1024}) {
+	if !reflect.DeepEqual(call.Opts, worker.RunOpts{Cwd: "/cwd", Timeout: 40 * time.Minute, MaxBuffer: 64 * 1024 * 1024}) {
 		t.Fatalf("opts = %+v", call.Opts)
 	}
 	if _, err := os.Stat(call.Args[1]); !os.IsNotExist(err) {
@@ -447,7 +475,7 @@ func TestRunImplementerArgv(t *testing.T) {
 	}
 	call, _ = runner.Last()
 	want = []string{"--model", "gemini-4-carbon-medium", "--dangerously-skip-permissions", "--output-format", "stream-json", "--print-timeout", "2400s", "--print", "prompt"}
-	if !slices.Equal(call.Args, want) || call.Opts != (worker.RunOpts{Cwd: "/cwd", Timeout: 2410 * time.Second, MaxBuffer: 64 * 1024 * 1024}) {
+	if !slices.Equal(call.Args, want) || !reflect.DeepEqual(call.Opts, worker.RunOpts{Cwd: "/cwd", Timeout: 2410 * time.Second, MaxBuffer: 64 * 1024 * 1024}) {
 		t.Fatalf("agy argv = %q opts = %+v", call.Args, call.Opts)
 	}
 
@@ -928,6 +956,11 @@ func TestExecRunnerEnv(t *testing.T) {
 	must(t, err)
 	if result.Stdout != "from-env" || result.Code != 0 {
 		t.Fatalf("result = %+v", result)
+	}
+	override, err := runner.Run(context.Background(), "sh", []string{"-c", `printf %s "$X"`}, worker.RunOpts{Env: []string{"X=y"}}, nil)
+	must(t, err)
+	if override.Code != 0 || override.Stdout != "y" {
+		t.Fatalf("per-run env = %+v", override)
 	}
 	inherited, err := worker.ExecRunner{}.Run(context.Background(), "sh", []string{"-c", "test -n \"$HOME\""}, worker.RunOpts{}, nil)
 	must(t, err)

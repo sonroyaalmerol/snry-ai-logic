@@ -23,6 +23,7 @@ const (
 
 var assetBodies = map[string]string{
 	"adapters/pi/index.ts":                        "export { findBinary } from \"./bin.ts\";\n",
+	"adapters/pi/limits.ts":                       "limits\n",
 	"adapters/pi/scout.ts":                        "scout\n",
 	"adapters/pi/bin.ts":                          "bin\n",
 	"adapters/pi/package.json":                    "{\"name\":\"snry-mwp-pi\"}\n",
@@ -231,8 +232,11 @@ func TestInstallCreatesTheBinaryTheAdapterTheLinkAndTheContracts(t *testing.T) {
 	f := newFixture(t)
 	res, err := Install(Pi{}, f.env, Options{})
 	must(t, err)
-	wantPaths := append([]string{f.bin()}, filepath.Join(f.adapter(), adapterFiles[0]))
-	wantPaths = append(wantPaths, filepath.Join(f.adapter(), adapterFiles[1]), filepath.Join(f.adapter(), adapterFiles[2]), filepath.Join(f.adapter(), adapterFiles[3]), f.link())
+	wantPaths := []string{f.bin()}
+	for _, name := range []string{"index.ts", "scout.ts", "limits.ts", "bin.ts", "package.json"} {
+		wantPaths = append(wantPaths, filepath.Join(f.adapter(), name))
+	}
+	wantPaths = append(wantPaths, f.link())
 	wantPaths = append(wantPaths, f.contracts()...)
 	if res.Target != "pi" || !slices.Equal(linePaths(res), wantPaths) {
 		t.Fatalf("install result = %+v, want the paths %s", res, strings.Join(wantPaths, " "))

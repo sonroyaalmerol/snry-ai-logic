@@ -175,6 +175,8 @@ func runPiImplementer(ctx context.Context, runner Runner, cfg Config, agentDir, 
 	}
 	args := []string{"--agent-dir", config, "--no-approve", "--no-extensions"}
 	args = append(args, providerExtension(model, cfg.ollamaExtension(piDir))...)
+	limits, env := cfg.limitsArgs(piDir, model)
+	args = append(args, limits...)
 	args = append(args,
 		"--no-mcp", "--no-skills", "--no-prompt-templates", "--no-session",
 		"--tools", ImplementerTools, "--model", model, "--thinking", "medium",
@@ -187,7 +189,7 @@ func runPiImplementer(ctx context.Context, runner Runner, cfg Config, agentDir, 
 	} else {
 		onLine = col.line
 	}
-	result, err := runner.Run(ctx, cfg.piBinary(), args, RunOpts{Cwd: cwd, Timeout: implementerPiTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
+	result, err := runner.Run(ctx, cfg.piBinary(), args, RunOpts{Env: env, Cwd: cwd, Timeout: implementerPiTimeout, MaxBuffer: implementerMaxBuffer}, onLine)
 	if err != nil {
 		return ImplementResult{}, err
 	}
