@@ -368,6 +368,43 @@ func TestRouter_SkipsTheDeciderWhenItCannotAct(t *testing.T) {
 	e.expectNoSetModel()
 }
 
+func TestRouter_RoutesAfterCompletedRun(t *testing.T) {
+	e := newEnv(t)
+	d := e.routed(nil, verdictReply(`{"f":0.1,"s":"r","sp":0.95}`))
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	e.receipt(id, "implement", e.store.ArtifactPath(id, 3))
+	e.handoff("# Executed", "done")
+	e.nextAuto()
+	if st := e.readState(id); !st.Completed || st.Cancelled || st.Escalated {
+		t.Fatalf("state after finish = %+v", st)
+	}
+	e.fake.SetIdle(true)
+
+	prompt := "Resolve the remaining scheduler risks across the retry and quota paths"
+	expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}), engine.InputResult{Action: engine.InputHandled, SendAfter: &ports.SendSpec{Text: "/mwp", Opts: ports.SendOpts{ExpandTemplates: true}}})
+	if d.calls != 1 || d.requests[0].Messages[0].Content != prompt {
+		t.Fatalf("decider calls = %d, requests = %+v", d.calls, d.requests)
+	}
+	e.expectNotify("info", "router: opening a fresh Research session for this prompt.")
+	must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
+	runs := e.runIDs()
+	if len(runs) != 2 {
+		t.Fatalf("runs = %v, want a follow-up run", runs)
+	}
+	next := runs[0]
+	if next == id {
+		next = runs[1]
+	}
+	root := e.store.RunDir(next)
+	if got := readFile(t, filepath.Join(root, "task.md")); got != prompt+"\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id) {
+		t.Fatalf("task.md = %q", got)
+	}
+	if got := readFile(t, filepath.Join(root, "prior.md")); got != "# Executed\n" {
+		t.Fatalf("prior.md = %q", got)
+	}
+}
+
 func TestRouter_EveryInteractivePromptReachesTheDecider(t *testing.T) {
 	e := newEnv(t)
 	d := e.routed(nil, verdictReply(`{"f":0.95,"s":"n","sp":0.5}`))

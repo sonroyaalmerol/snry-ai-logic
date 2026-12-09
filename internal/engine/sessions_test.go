@@ -263,6 +263,50 @@ func TestGuardrails_MWPHandoffFinishAndFollowUp(t *testing.T) {
 	}
 }
 
+func TestGuardrails_FollowUpAfterCompletedRunStartsNewWorkflow(t *testing.T) {
+	e := newEnv(t)
+	id := e.startResearch(startPrompt)
+	e.advanceTo(workflow.StageExecute)
+	e.receipt(id, "implement", e.store.ArtifactPath(id, 3))
+	e.handoff("# Executed", "done")
+	e.nextAuto()
+	e.fake.SetIdle(true)
+
+	prompt := "Refactor the scheduler to inject a clock and add deterministic tests."
+	expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}), engine.InputResult{Action: engine.InputHandled, SendAfter: &ports.SendSpec{Text: "/mwp", Opts: ports.SendOpts{ExpandTemplates: true}}})
+	must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
+	runs := e.runIDs()
+	if len(runs) != 2 {
+		t.Fatalf("runs = %v, want a follow-up run", runs)
+	}
+	next := runs[0]
+	if next == id {
+		next = runs[1]
+	}
+	root := e.store.RunDir(next)
+	wantTask := prompt + "\n" + fmt.Sprintf(workflow.FollowUpNoteFmt, id)
+	if got := readFile(t, filepath.Join(root, "task.md")); got != wantTask {
+		t.Fatalf("task.md = %q, want %q", got, wantTask)
+	}
+	if got := readFile(t, filepath.Join(root, "prior.md")); got != "# Executed\n" {
+		t.Fatalf("prior.md = %q", got)
+	}
+
+	stopped := newEnv(t)
+	stoppedID := stopped.startResearch(startPrompt)
+	_, err := stopped.execute("mwp_control", `{"action":"stop"}`)
+	must(t, err)
+	if st := stopped.readState(stoppedID); !st.Completed || !st.Cancelled {
+		t.Fatalf("state after stop = %+v", st)
+	}
+	if res := stopped.engine.OnInput(stopped.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}); res != (engine.InputResult{}) {
+		t.Fatalf("a stopped run must not route a follow-up: %+v", res)
+	}
+	if runs := stopped.runIDs(); len(runs) != 1 {
+		t.Fatalf("runs after stop = %v, want only %s", runs, stoppedID)
+	}
+}
+
 func TestGuardrails_MWPHandoffRecoverAndEscalate(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)

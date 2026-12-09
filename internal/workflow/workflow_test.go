@@ -200,6 +200,11 @@ func TestGuardrails_ShouldStartWorkflow(t *testing.T) {
 		{"Now let's implement the chosen plan from earlier.", false},
 		{"Now let’s implement the chosen plan from earlier.", false},
 		{"Let’s refactor the scheduler across packages and verify tests.", true},
+		{"yes go ahead and resolve", true},
+		{"now i need you to resolve this issue: playback returns 403 from googlevideo", true},
+		{"go ahead and push", false},
+		{"resolve all risks", false},
+		{"ok, fix it", false},
 	}
 	for _, tc := range cases {
 		if got := ShouldStartWorkflow(tc.input); got != tc.want {

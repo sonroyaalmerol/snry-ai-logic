@@ -20,7 +20,7 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 		return InputResult{}, false
 	}
 	marker, live := e.liveMarker()
-	if _, ok := workflow.StageMarker(sess); ok && !live {
+	if !live && e.closedMarkerBlocksRouting() {
 		return InputResult{}, false
 	}
 	models := e.host.Models()

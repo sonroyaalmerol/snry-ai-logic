@@ -5,11 +5,11 @@ import (
 	"strings"
 )
 
-const actionPrefix = `(?i)^(?:(?:please|now|first)\s*[,;:]?\s*|(?:can|could|would|will) you\s+|(?:i (?:want|need)(?: you)? to|let(?:'|’)s)\s+)*`
+const actionPrefix = `(?i)^(?:(?:please|now|first)\s*[,;:]?\s*|(?:can|could|would|will) you\s+|(?:i (?:want|need)(?: you)? to|let(?:'|’)s)\s+|(?:yes|ok|okay|sure|go ahead(?: and)?)\s*[,;:.!]?\s*)*`
 
 var (
-	directActionRe = regexp.MustCompile(actionPrefix + `(?:add|build|change|debug|design|evaluate|fix|implement|investigate|migrate|optimize|port|redesign|refactor|replace|rewrite|support|trace|update|wire)\b`)
-	largerTaskRe   = regexp.MustCompile(`(?i)\b(?:implement|refactor|redesign|rewrite|migrate|port|debug|investigate|optimize)\b|\bacross\b|\b(?:and|then)\s+(?:add|change|fix|implement|migrate|remove|test|update|verify|wire)\b`)
+	directActionRe = regexp.MustCompile(actionPrefix + `(?:add|build|change|debug|design|evaluate|fix|implement|investigate|migrate|optimize|port|redesign|refactor|replace|resolve|rewrite|solve|support|trace|update|wire)\b`)
+	largerTaskRe   = regexp.MustCompile(`(?i)\b(?:implement|refactor|redesign|rewrite|migrate|port|debug|investigate|optimize|resolve)\b|\bacross\b|\b(?:and|then)\s+(?:add|change|fix|implement|migrate|remove|test|update|verify|wire)\b`)
 	smallTaskRe    = regexp.MustCompile(`(?i)\b(?:typo|(?:one|single|1)[- ]line|quick fix|formatting[- ]only|indentation[- ]only)\b`)
 	auditActionRe  = regexp.MustCompile(actionPrefix + `(?:audit|review|inspect|scan|find|look for|check(?: and see)?|do (?:an? )?(?:audit|review))\b`)
 	auditTargetRe  = regexp.MustCompile(`(?i)\b(?:repo(?:sitory)?|codebase|project|working tree|packages?|modules?|implementation|source code|diff)\b`)

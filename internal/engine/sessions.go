@@ -153,7 +153,7 @@ func (e *Engine) onInputSessions(ctx context.Context, ev InputEvent) InputResult
 	if _, live := e.syncSession(); live {
 		return InputResult{}
 	}
-	if _, ok := workflow.StageMarker(sess); ok {
+	if e.closedMarkerBlocksRouting() {
 		return InputResult{}
 	}
 	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !sess.IsIdle() || len(ev.Text) > workflow.HandoffBytes || !workflow.ShouldStartWorkflowWith(ev.Text, e.currentPreset().IntentVerbs) {
@@ -314,6 +314,18 @@ func toolsEqual(next, active []string) bool {
 		return false
 	}
 	return !slices.ContainsFunc(next, func(name string) bool { return !slices.Contains(active, name) })
+}
+
+func (e *Engine) closedMarkerBlocksRouting() bool {
+	marker, ok := workflow.StageMarker(e.host.Session())
+	if !ok {
+		return false
+	}
+	saved, err := e.store.ReadState(marker.ID)
+	if err != nil {
+		return true
+	}
+	return saved.Cancelled || saved.Escalated || !saved.Completed
 }
 
 func (e *Engine) priorContext() *workflow.PriorRef {
