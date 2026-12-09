@@ -247,6 +247,82 @@ In Pi, separating reasoning (`reasoning_content` or `<think>`) from visible text
 and interpreting native tool calls are provider responsibilities. snry-mwp does
 not strip reasoning or execute tool calls written as text.
 
+## Remote scouting
+
+Discovery scouts can inspect operator-defined remote hosts over SSH with `scout_remote`
+and operator-defined Kubernetes contexts with `scout_kube`. Targets are never supplied
+by the model: the operator lists them in a JSON file. Call `scout_remote` with
+`{"op":"targets"}` to see the allowed SSH and kube target names.
+
+The targets file is read from the first existing path:
+
+1. `<agentDir>/mwp-targets.json`, where `agentDir` is the Pi agent directory
+   (`SNRY_MWP_AGENT_DIR`, else `~/.pi/agent`).
+2. `$XDG_CONFIG_HOME/snry-mwp/targets.json`, else `~/.config/snry-mwp/targets.json`.
+
+It must be a regular file owned by the current user, not a symlink, and not writable
+by group or others (`0600` is recommended). A missing file means no remote targets are
+configured, and both tools refuse to run.
+
+```json
+{
+  "ssh": {
+    "prod": {
+      "host": "deploy.example.com",
+      "user": "deploy",
+      "port": 22,
+      "description": "Production web host",
+      "password_cmd": ["pass", "show", "deploy/prod-ssh"],
+      "sudo": "password",
+      "sudo_password_cmd": ["pass", "show", "deploy/prod-sudo"],
+      "persist": "10m"
+    }
+  },
+  "kube": {
+    "prod": {
+      "context": "prod-cluster",
+      "kubeconfig": "~/.kube/config",
+      "namespaces": ["app", "ops"],
+      "description": "Read-only production context"
+    }
+  }
+}
+```
+
+`password_cmd` and `sudo_password_cmd` are argument lists, not shell strings. They run
+with the operator's environment, must print the password on stdout, and should not
+log it. Examples:
+
+```json
+"password_cmd": ["pass", "show", "deploy/prod-ssh"]
+"password_cmd": ["secret-tool", "lookup", "service", "ssh", "user", "deploy"]
+"sudo_password_cmd": ["ksshaskpass"]
+```
+
+SSH password authentication requires OpenSSH 8.4 or newer and an askpass helper that
+snry-mwp provides; older clients fail closed. Host keys are strictly checked, so run
+`ssh <host>` once yourself to trust a new host key before a scout uses it. Set
+`persist` (for example `"10m"`) to reuse a ControlMaster connection; otherwise every
+call connects again. One `password_cmd` run happens per call.
+
+Sudo modes are `none` (default), `nopasswd` (runs `sudo -n`) and `password` (runs
+`sudo -k -S` and sends the password from `sudo_password_cmd` on stdin). Ask for sudo
+only when a task needs it.
+
+Kubernetes access is read-only: `get`, `describe`, `logs`, `top`, `events`,
+`api-resources`, `explain`, `version` and `auth can-i`. Commands run against the
+configured context and, when the target lists namespaces, only those namespaces are
+allowed. Secret resources allow only `get` without YAML or JSON output, or
+`describe`. Prefer a dedicated context backed by a read-only ServiceAccount rather
+than a cluster-admin kubeconfig.
+
+Risks: the path deny-list is lexical, so a remote symlink can still point at a denied
+path; persisted ControlMaster sockets stay under the runtime directory for their
+`ControlPersist` window; probe and log output can contain live secrets or credentials
+that were never fetched by `password_cmd` (for example in `ps` or application logs);
+and agy-CLI scouts do not get these tools. Treat all remote output as untrusted data,
+summarize it, and never quote secrets.
+
 ## Development
 
 ```bash

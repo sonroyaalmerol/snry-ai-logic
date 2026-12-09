@@ -310,6 +310,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, agentDir, model, t
 	args := []string{"--agent-dir", config, "--no-approve", "--no-extensions"}
 	args = append(args, providerExtension(model, cfg.ollamaExtension(piDir))...)
 	limits, env := cfg.limitsArgs(piDir, model)
+	env = append(env, TargetsAgentDirEnv+"="+piDir)
 	env = append(env, extraEnv...)
 	args = append(args, limits...)
 	args = append(args,

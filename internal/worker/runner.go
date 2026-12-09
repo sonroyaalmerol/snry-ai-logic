@@ -23,6 +23,7 @@ const (
 type RunOpts struct {
 	Env       []string
 	Cwd       string
+	Stdin     io.Reader
 	Timeout   time.Duration
 	Idle      time.Duration
 	MaxBuffer int
@@ -58,6 +59,7 @@ func (r ExecRunner) Run(ctx context.Context, name string, args []string, opts Ru
 
 	cmd := exec.Command(name, args...)
 	cmd.Dir = opts.Cwd
+	cmd.Stdin = opts.Stdin
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Env = r.Env
 	if len(opts.Env) > 0 {

@@ -21,7 +21,7 @@ func newPiCollector(evidence map[string]bool) *piCollector {
 	}
 	return &piCollector{
 		editTools:     []string{"edit", "write"},
-		evidenceTools: []string{"scout_search", "scout_read"},
+		evidenceTools: []string{"scout_search", "scout_read", "scout_remote"},
 		evidence:      evidence,
 	}
 }

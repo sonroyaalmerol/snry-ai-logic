@@ -36,6 +36,13 @@ const (
 var releaseRe = regexp.MustCompile(`^table_(\d{4})_(\d{2})_(\d{2})\.csv$`)
 
 func main() {
+	if sock := os.Getenv(worker.AskpassEnv); sock != "" {
+		prompt := ""
+		if len(os.Args) > 1 {
+			prompt = os.Args[1]
+		}
+		os.Exit(worker.AskpassClient(sock, prompt, os.Stdout))
+	}
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
@@ -416,6 +423,33 @@ func scout(args []string, stdout, stderr io.Writer) int {
 			return usage(stderr, err)
 		}
 		text, err = worker.ScoutSkill(p.Name, p.Path, p.Line, p.Limit)
+	case scoutRemote:
+		var p worker.RemoteParams
+		if err := decodeParams(args[1], &p, "op"); err != nil {
+			return usage(stderr, err)
+		}
+		if p.Op != "targets" && p.Target == "" {
+			return usage(stderr, fmt.Errorf(ErrScoutMissingFmt, "target"))
+		}
+		targets, loadErr := worker.LoadTargets(worker.TargetsPath())
+		if loadErr != nil {
+			return fail(stderr, loadErr)
+		}
+		deps := worker.RemoteDeps{Targets: targets}
+		if exe, exeErr := os.Executable(); exeErr == nil {
+			deps.Exe = exe
+		}
+		text, err = worker.ScoutRemote(ctx, runner, p, deps)
+	case scoutKube:
+		var p worker.KubeParams
+		if err := decodeParams(args[1], &p, "target"); err != nil {
+			return usage(stderr, err)
+		}
+		targets, loadErr := worker.LoadTargets(worker.TargetsPath())
+		if loadErr != nil {
+			return fail(stderr, loadErr)
+		}
+		text, err = worker.ScoutKube(ctx, runner, p, worker.KubeDeps{Targets: targets})
 	default:
 		return usage(stderr, fmt.Errorf(ErrUnknownScoutFmt, args[0]))
 	}

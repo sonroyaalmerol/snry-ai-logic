@@ -88,6 +88,9 @@ func TestUsageErrors(t *testing.T) {
 		{[]string{cmdScout, scoutSearch, `{"path":"x"}`}, "snry-mwp: scout params must include \"query\"\n\n"},
 		{[]string{cmdScout, scoutRead, `{"line":3}`}, "snry-mwp: scout params must include \"path\"\n\n"},
 		{[]string{cmdScout, scoutRead, `{"path":"a.go","line":"3"}`}, "snry-mwp: invalid scout params: "},
+		{[]string{cmdScout, scoutRemote, "{}"}, "snry-mwp: scout params must include \"op\"\n\n"},
+		{[]string{cmdScout, scoutRemote, `{"op":"list"}`}, "snry-mwp: scout params must include \"target\"\n\n"},
+		{[]string{cmdScout, scoutKube, "{}"}, "snry-mwp: scout params must include \"target\"\n\n"},
 	}
 	for _, c := range cases {
 		got := runBin(t, bin, "", c.args...)
@@ -224,6 +227,8 @@ func TestScout(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(skillRoot, "golang", "SKILL.md"), []byte("---\nname: golang\ndescription: Go style\n---\nbody"), 0o600))
 	t.Setenv("SNRY_MWP_SKILL_ROOTS", skillRoot)
 	t.Setenv("SNRY_MWP_SKILLS", "")
+	t.Setenv("SNRY_MWP_AGENT_DIR", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	cases := []struct {
 		name string
 		dir  string
@@ -245,6 +250,7 @@ func TestScout(t *testing.T) {
 		{"read private path", repo, []string{cmdScout, scoutRead, `{"path":".git/config"}`}, output{Stderr: worker.ErrScoutReadPath + "\n", Code: exitFail}},
 		{"skill", repo, []string{cmdScout, scoutSkill, `{"name":"golang"}`}, output{Stdout: "golang/SKILL.md:1: ---\ngolang/SKILL.md:2: name: golang\ngolang/SKILL.md:3: description: Go style\ngolang/SKILL.md:4: ---\ngolang/SKILL.md:5: body\n"}},
 		{"skill unknown", repo, []string{cmdScout, scoutSkill, `{"name":"nope"}`}, output{Stderr: worker.ErrScoutSkillName + "\n", Code: exitFail}},
+		{"remote without targets", repo, []string{cmdScout, scoutRemote, `{"op":"targets"}`}, output{Stderr: worker.ErrNoTargetsText + "\n", Code: exitFail}},
 	}
 	for _, c := range cases {
 		if got := runBin(t, bin, c.dir, c.args...); got != c.want {

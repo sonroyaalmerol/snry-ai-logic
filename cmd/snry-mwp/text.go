@@ -43,6 +43,8 @@ const (
 	scoutSearch = "search"
 	scoutRead   = "read"
 	scoutSkill  = "skill"
+	scoutRemote = "remote"
+	scoutKube   = "kube"
 
 	hookEvents = "pre-tool-use|session-start|stop"
 )
@@ -57,6 +59,8 @@ Commands:
   scout search <params>  %s
   scout read <params>    %s
   scout skill <params>   %s
+  scout remote <params>  %s
+  scout kube <params>    %s
   version                Print the version reported by init.
   describe [--agent-dir DIR]
                          Print the tool and command descriptions as JSON for the model preferences in DIR/mwp-models.json, or without preferences when the file is absent. An invalid file exits 1.
@@ -76,13 +80,15 @@ Scout params is one JSON object with the tool arguments, evaluated in the curren
   search  {"query": "<text>", "path": "<optional repository-relative scope>"}
   read    {"path": "<file>", "line": 1, "limit": 60}
   skill   {"name": "<installed skill>", "path": "SKILL.md", "line": 1, "limit": 60}
+  remote  {"op": "targets"} or {"op": "read|list|find|search|stat|probe", "target": "<name>", ...}
+  kube    {"target": "<name>", "verb": "get|describe|logs|top|events|api-resources|explain|version|auth-can-i", ...}
 Scout prints the tool text and one newline to stdout. On failure it prints the reason to stderr and exits 1.
 `
 	ErrMissingCommand    = "missing command"
 	ErrUnknownCommandFmt = "unknown command %q"
 	ErrUnexpectedArgsFmt = "%s takes no arguments"
 	ErrDescribeArgs      = "usage: snry-mwp describe [--agent-dir DIR]"
-	ErrScoutArgs         = "usage: snry-mwp scout files|search|read|skill <params>"
+	ErrScoutArgs         = "usage: snry-mwp scout files|search|read|skill|remote|kube <params>"
 	ErrUnknownScoutFmt   = "unknown scout tool %q"
 	ErrScoutParamsFmt    = "invalid scout params: %v"
 	ErrScoutMissingFmt   = "scout params must include %q"
@@ -126,4 +132,4 @@ Scout prints the tool text and one newline to stdout. On failure it prints the r
 	InstallTargetsFmt         = "Targets: %s; the default target is %s."
 )
 
-var usageText = fmt.Sprintf(UsageFmt, worker.ScoutFilesDesc, worker.ScoutSearchDesc, worker.ScoutReadDesc, worker.ScoutSkillDesc, hookEvents, fmt.Sprintf(InstallTargetsFmt, strings.Join(install.Names(), ", "), defaultTarget))
+var usageText = fmt.Sprintf(UsageFmt, worker.ScoutFilesDesc, worker.ScoutSearchDesc, worker.ScoutReadDesc, worker.ScoutSkillDesc, worker.ScoutRemoteDesc, worker.ScoutKubeDesc, hookEvents, fmt.Sprintf(InstallTargetsFmt, strings.Join(install.Names(), ", "), defaultTarget))

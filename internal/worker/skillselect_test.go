@@ -266,7 +266,9 @@ func TestSkillsOffInjectsNothing(t *testing.T) {
 	if task := pi.Args[len(pi.Args)-1]; strings.Contains(task, "Skills are installed") || strings.Contains(task, "scout_skill") {
 		t.Fatalf("mode off must inject nothing: %q", task)
 	}
-	if len(pi.Opts.Env) != 0 {
+	if slices.ContainsFunc(pi.Opts.Env, func(env string) bool {
+		return strings.HasPrefix(env, "SNRY_MWP_SKILLS=") || strings.HasPrefix(env, "SNRY_MWP_SKILL_ROOTS=")
+	}) {
 		t.Fatalf("mode off must export no skill env: %q", pi.Opts.Env)
 	}
 }

@@ -406,7 +406,14 @@ func TestPiWorkerLimits(t *testing.T) {
 				return workertest.OK(dir), nil
 			}
 			i := slices.Index(call.Args, limits)
-			if installed && (i < 1 || call.Args[i-1] != "--extension" || !slices.Equal(call.Opts.Env, []string{"SNRY_MWP_MAX_TOKENS=4096"})) || !installed && (i >= 0 || len(call.Opts.Env) != 0) {
+			wantEnv := []string{}
+			if slices.Contains(call.Args, worker.ScoutTools) {
+				wantEnv = []string{worker.TargetsAgentDirEnv + "=" + dir}
+			}
+			if installed {
+				wantEnv = append([]string{"SNRY_MWP_MAX_TOKENS=4096"}, wantEnv...)
+			}
+			if installed && (i < 1 || call.Args[i-1] != "--extension") || !installed && i >= 0 || !slices.Equal(call.Opts.Env, wantEnv) {
 				t.Fatalf("installed=%v: argv=%q env=%q", installed, call.Args, call.Opts.Env)
 			}
 			return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"ok"}]}}`), nil

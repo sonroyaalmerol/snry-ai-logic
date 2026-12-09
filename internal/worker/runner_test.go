@@ -3,6 +3,7 @@ package worker_test
 import (
 	"context"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,5 +22,16 @@ func TestExecRunnerKillsAfterStdioClosed(t *testing.T) {
 	}
 	if elapsed := time.Since(started); elapsed > 3*time.Second {
 		t.Fatalf("kill took %s", elapsed)
+	}
+}
+
+func TestExecRunnerStdin(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not found")
+	}
+	res, err := worker.ExecRunner{}.Run(context.Background(), "sh", []string{"-c", "cat"}, worker.RunOpts{Stdin: strings.NewReader("hello\n"), Timeout: 5 * time.Second}, nil)
+	must(t, err)
+	if res.Code != 0 || res.Stdout != "hello\n" {
+		t.Fatalf("result = %+v", res)
 	}
 }
