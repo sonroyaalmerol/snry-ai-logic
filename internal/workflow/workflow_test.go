@@ -309,6 +309,11 @@ func TestIntentCorpus(t *testing.T) {
 		{text: "please resolve the remaining risks", label: "substantial-followup", fresh: true, afterDone: true},
 		{text: "let's fix all the failing tests", label: "substantial-followup", fresh: false, afterDone: true},
 		{text: "fix the typo in all docs", label: "small-fix", fresh: false, afterDone: false},
+		{text: "remove all", label: "small-fix", fresh: false, afterDone: false},
+		{text: "improve the error message", label: "small-fix", fresh: false, afterDone: false},
+		{text: "fix the error message", label: "small-fix", fresh: false, afterDone: false},
+		{text: "please remove the whole comment block in main.go", label: "small-fix", fresh: false, afterDone: false},
+		{text: "remove the entire file foo.go", label: "small-fix", fresh: false, afterDone: false},
 		{text: "done", label: "small-fix", fresh: false, afterDone: false},
 		{text: "cd", label: "small-fix", fresh: false, afterDone: false},
 		{text: "installed ffmpeg", label: "small-fix", fresh: false, afterDone: false},
@@ -451,6 +456,19 @@ func TestBindStageWorkerKeepsAnExplicitModelThroughResearch(t *testing.T) {
 	}
 	if blk := BindStageWorker(resMarker, &WorkerParams{Prompt: "Check source", Stage: new("review"), Model: new("gemini-4-hydrogen-low")}); blk == nil || !blk.Block || blk.Reason != ErrWorkerResearchOnly {
 		t.Fatalf("a review stage stays blocked in Research whatever the model: %+v", blk)
+	}
+}
+
+func TestGuardrails_IsQuestion(t *testing.T) {
+	for _, input := range []string{"how would you refactor the backup scheduler?", "  is this done?  ", "\nreally?\n", "?"} {
+		if !IsQuestion(input) {
+			t.Errorf("IsQuestion(%q) = false, want true", input)
+		}
+	}
+	for _, input := range []string{"how would you refactor the backup scheduler", "what? now", "done", "? maybe", ""} {
+		if IsQuestion(input) {
+			t.Errorf("IsQuestion(%q) = true, want false", input)
+		}
 	}
 }
 

@@ -242,6 +242,44 @@ func TestRouter_StartsAtTheRoutedStage(t *testing.T) {
 	})
 }
 
+func TestRouter_QuestionsNeverStartARun(t *testing.T) {
+	prompt := "how would you refactor the backup scheduler?"
+	t.Run("complete verdict", func(t *testing.T) {
+		e := newEnv(t)
+		d := e.routed(nil, verdictReply(`{"f":0.1,"s":"r","sp":0.9}`))
+		e.engine.OnSessionStart(e.ctx)
+		e.passthrough(engine.InputEvent{Text: prompt, Source: "interactive"})
+		if d.calls != 1 || len(e.fake.Notifies) != 0 || len(e.runIDs()) != 0 {
+			t.Fatalf("a question must not start: calls %d notifies %+v runs %v", d.calls, e.fake.Notifies, e.runIDs())
+		}
+		e.expectNoSetModel()
+	})
+	t.Run("classify verdict", func(t *testing.T) {
+		e := newEnv(t)
+		e.fake.CompleteFn = func(context.Context, ports.CompleteRequest) (ports.CompleteResponse, error) {
+			t.Fatal("a classify-mode decider must not be asked to chat")
+			return ports.CompleteResponse{}, nil
+		}
+		calls := 0
+		e.fake.ClassifyFn = func(_ context.Context, req ports.ClassifyRequest) (ports.ClassifyResult, error) {
+			calls++
+			return ports.ClassifyResult{StopReason: "stop", Answers: map[string]ports.ClassifierAnswer{
+				"followup": {Type: "bool", Probability: 0.05},
+				"stage":    {Type: "choice", Choice: "research", Probabilities: map[string]float64{"research": 0.45, "design": 0.25, "plan": 0.25, "none": 0.05}, Confidence: 0.45},
+			}}, nil
+		}
+		cfg := modelconfig.Config{}
+		cfg.Router = &modelconfig.Router{Enabled: true, Decider: "cloudflare-workers-ai/@cf/cloudflare/clef-flash", DeciderMode: "classify", Primary: &modelconfig.PrimaryRouter{Enabled: true}}
+		e.engine = engine.New(e.fake, e.runner, availability.DefaultDoer(), engine.Config{AgentDir: e.agentDir, Endpoints: e.endpoints, Models: cfg})
+		e.engine.OnSessionStart(e.ctx)
+		e.passthrough(engine.InputEvent{Text: prompt, Source: "interactive"})
+		if calls != 1 || len(e.fake.Notifies) != 0 || len(e.runIDs()) != 0 {
+			t.Fatalf("a question must not start: calls %d notifies %+v runs %v", calls, e.fake.Notifies, e.runIDs())
+		}
+		e.expectNoSetModel()
+	})
+}
+
 func TestRouter_VetoSuppressesTheRegexAutoStart(t *testing.T) {
 	e := newEnv(t)
 	d := e.routed(nil, verdictReply(`{"f":0.1,"s":"n","sp":0.9}`))
