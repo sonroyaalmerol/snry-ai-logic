@@ -72,7 +72,7 @@ func TestScoutOutputOverflowKeepsFinalAnswer(t *testing.T) {
 				stdout = filler + evidence + "\n" + final + "\n"
 			}
 			runner := &streamRunner{inner: git, match: isWorker("pi"), lines: lines, result: worker.Result{Stdout: stdout, Truncated: true}}
-			result, err := worker.RunScout(context.Background(), runner, worker.Config{}, t.TempDir(), "zai/glm-5.3-flash", "task", "/repo", reviewDiff, nil)
+			result, err := worker.RunScout(context.Background(), runner, worker.Config{}, t.TempDir(), "zai/glm-5.3-flash", "task", "/repo", reviewDiff, nil, nil)
 			must(t, err)
 			if result.Code != 0 || !result.Truncated || result.Stdout != "See retry.go:4, retry.go:6 and retry.go (line unverified)." {
 				t.Fatalf("result = %+v", result)

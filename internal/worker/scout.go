@@ -290,7 +290,7 @@ func writeFile0600(path string, data []byte) error {
 	return closeErr
 }
 
-func RunScout(ctx context.Context, runner Runner, cfg Config, agentDir, model, task, cwd, diff string, feed *Feed) (Result, error) {
+func RunScout(ctx context.Context, runner Runner, cfg Config, agentDir, model, task, cwd, diff string, feed *Feed, extraEnv []string) (Result, error) {
 	git, err := runner.Run(ctx, "git", []string{"rev-parse", "--show-toplevel"}, RunOpts{Cwd: cwd, Timeout: 5 * time.Second, MaxBuffer: 4096}, nil)
 	if err != nil {
 		return Result{}, err
@@ -310,6 +310,7 @@ func RunScout(ctx context.Context, runner Runner, cfg Config, agentDir, model, t
 	args := []string{"--agent-dir", config, "--no-approve", "--no-extensions"}
 	args = append(args, providerExtension(model, cfg.ollamaExtension(piDir))...)
 	limits, env := cfg.limitsArgs(piDir, model)
+	env = append(env, extraEnv...)
 	args = append(args, limits...)
 	args = append(args,
 		"--extension", cfg.scoutExtension(piDir),

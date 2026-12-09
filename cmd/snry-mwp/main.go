@@ -372,6 +372,13 @@ type readParams struct {
 	Limit int    `json:"limit,omitempty"`
 }
 
+type skillParams struct {
+	Name  string `json:"name"`
+	Path  string `json:"path,omitempty"`
+	Line  int    `json:"line,omitempty"`
+	Limit int    `json:"limit,omitempty"`
+}
+
 func scout(args []string, stdout, stderr io.Writer) int {
 	if len(args) != 2 {
 		return usage(stderr, errors.New(ErrScoutArgs))
@@ -403,6 +410,12 @@ func scout(args []string, stdout, stderr io.Writer) int {
 			return usage(stderr, err)
 		}
 		text, err = worker.ScoutRead(ctx, runner, cwd, p.Path, p.Line, p.Limit)
+	case scoutSkill:
+		var p skillParams
+		if err := decodeParams(args[1], &p, "name"); err != nil {
+			return usage(stderr, err)
+		}
+		text, err = worker.ScoutSkill(p.Name, p.Path, p.Line, p.Limit)
 	default:
 		return usage(stderr, fmt.Errorf(ErrUnknownScoutFmt, args[0]))
 	}

@@ -219,6 +219,11 @@ func TestServeStopsCleanlyOnSIGTERM(t *testing.T) {
 func TestScout(t *testing.T) {
 	bin := build(t)
 	repo := initRepo(t)
+	skillRoot := t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(skillRoot, "golang"), 0o700))
+	must(t, os.WriteFile(filepath.Join(skillRoot, "golang", "SKILL.md"), []byte("---\nname: golang\ndescription: Go style\n---\nbody"), 0o600))
+	t.Setenv("SNRY_MWP_SKILL_ROOTS", skillRoot)
+	t.Setenv("SNRY_MWP_SKILLS", "")
 	cases := []struct {
 		name string
 		dir  string
@@ -238,6 +243,8 @@ func TestScout(t *testing.T) {
 		{"read past the end", repo, []string{cmdScout, scoutRead, `{"path":"main.go","line":99}`}, output{Stdout: worker.NoLinesInRange + "\n"}},
 		{"read uncommitted", repo, []string{cmdScout, scoutRead, `{"path":"extra.go"}`}, output{Stderr: worker.ErrScoutReadFile + "\n", Code: exitFail}},
 		{"read private path", repo, []string{cmdScout, scoutRead, `{"path":".git/config"}`}, output{Stderr: worker.ErrScoutReadPath + "\n", Code: exitFail}},
+		{"skill", repo, []string{cmdScout, scoutSkill, `{"name":"golang"}`}, output{Stdout: "golang/SKILL.md:1: ---\ngolang/SKILL.md:2: name: golang\ngolang/SKILL.md:3: description: Go style\ngolang/SKILL.md:4: ---\ngolang/SKILL.md:5: body\n"}},
+		{"skill unknown", repo, []string{cmdScout, scoutSkill, `{"name":"nope"}`}, output{Stderr: worker.ErrScoutSkillName + "\n", Code: exitFail}},
 	}
 	for _, c := range cases {
 		if got := runBin(t, bin, c.dir, c.args...); got != c.want {

@@ -249,7 +249,7 @@ func TestScoutArgvAndProviderExtension(t *testing.T) {
 		return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"retry.go:4 ok"}]}}` + "\n" + `{"type":"tool_execution_end","toolName":"scout_read","result":{"content":[{"type":"text","text":"retry.go:4: x"}]}}`), nil
 	}
 	cfg := worker.Config{PiBinary: "/opt/pi", ScoutExtension: "/ext/scout.ts", OllamaExtension: "/ext/ollama.ts"}
-	result, err := worker.RunScout(context.Background(), runner, cfg, agentDir, "ollama-cloud/mimo-v2.6-flash", "task", "/repo", "", nil)
+	result, err := worker.RunScout(context.Background(), runner, cfg, agentDir, "ollama-cloud/mimo-v2.6-flash", "task", "/repo", "", nil, nil)
 	must(t, err)
 	if result.Code != 0 || result.Stdout != "retry.go:4 ok" {
 		t.Fatalf("result = %+v", result)
@@ -269,7 +269,7 @@ func TestScoutArgvAndProviderExtension(t *testing.T) {
 		}
 		return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"retry.go:40 bad"}]}}` + "\n" + `{"type":"tool_execution_end","toolName":"scout_read","isError":true,"result":{"content":[{"type":"text","text":"retry.go:40: x"}]}}`), nil
 	}
-	result, err = worker.RunScout(context.Background(), runner, cfg, agentDir, "zai/glm-5.3-flash", "task", "/repo", reviewDiff, nil)
+	result, err = worker.RunScout(context.Background(), runner, cfg, agentDir, "zai/glm-5.3-flash", "task", "/repo", reviewDiff, nil, nil)
 	must(t, err)
 	if result.Code != 0 || result.Stdout != "retry.go (line unverified) bad" {
 		t.Fatalf("result = %+v", result)
@@ -281,7 +281,7 @@ func TestScoutArgvAndProviderExtension(t *testing.T) {
 		}
 		return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"boom"}}`), nil
 	}
-	result, err = worker.RunScout(context.Background(), runner, cfg, agentDir, "zai/glm-5.3-flash", "task", "/repo", "", nil)
+	result, err = worker.RunScout(context.Background(), runner, cfg, agentDir, "zai/glm-5.3-flash", "task", "/repo", "", nil, nil)
 	must(t, err)
 	if result.Code != 1 || result.Stdout != "" || result.Stderr != "boom" {
 		t.Fatalf("error result = %+v", result)
@@ -292,7 +292,7 @@ func TestScoutArgvAndProviderExtension(t *testing.T) {
 		}
 		return worker.Result{Code: 2, Stderr: "raw"}, nil
 	}
-	result, err = worker.RunScout(context.Background(), runner, cfg, agentDir, "zai/glm-5.3-flash", "task", "/repo", "", nil)
+	result, err = worker.RunScout(context.Background(), runner, cfg, agentDir, "zai/glm-5.3-flash", "task", "/repo", "", nil, nil)
 	must(t, err)
 	if result.Code != 2 || result.Stderr != "raw" {
 		t.Fatalf("nonzero result = %+v", result)
@@ -303,7 +303,7 @@ func TestScoutArgvAndProviderExtension(t *testing.T) {
 		}
 		return worker.Result{}, nil
 	}
-	_, err = worker.RunScout(context.Background(), runner, cfg, agentDir, "zai/glm-5.3-flash", "task", "/repo", "", nil)
+	_, err = worker.RunScout(context.Background(), runner, cfg, agentDir, "zai/glm-5.3-flash", "task", "/repo", "", nil, nil)
 	expectError(t, err, "MWP discovery requires a Git repository with committed source.")
 }
 
@@ -357,7 +357,7 @@ func TestPiAgentDirOverride(t *testing.T) {
 				}
 				return workertest.OK(scoutReply), nil
 			}
-			result, err := worker.RunScout(context.Background(), runner, cfg, agentDir, "ollama-cloud/mimo-v2.6-flash", "task", "/repo", "", nil)
+			result, err := worker.RunScout(context.Background(), runner, cfg, agentDir, "ollama-cloud/mimo-v2.6-flash", "task", "/repo", "", nil, nil)
 			must(t, err)
 			if result.Code != 0 || result.Stdout != "scout ok" {
 				t.Fatalf("scout result = %+v", result)
@@ -411,7 +411,7 @@ func TestPiWorkerLimits(t *testing.T) {
 			}
 			return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"ok"}]}}`), nil
 		}
-		_, err := worker.RunScout(context.Background(), runner, cfg, dir, model, "task", dir, "", nil)
+		_, err := worker.RunScout(context.Background(), runner, cfg, dir, model, "task", dir, "", nil, nil)
 		must(t, err)
 		_, err = worker.RunImplementer(context.Background(), runner, cfg, dir, model, "task", dir, nil)
 		must(t, err)

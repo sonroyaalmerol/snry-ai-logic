@@ -10,7 +10,7 @@ function response(text: string) {
 
 export default function (pi: ExtensionAPI) {
 	const binary = findBinary();
-	const run = async (tool: "files" | "search" | "read", params: unknown, cwd: string, signal?: AbortSignal) => {
+	const run = async (tool: "files" | "search" | "read" | "skill", params: unknown, cwd: string, signal?: AbortSignal) => {
 		const result = await pi.exec(binary, ["scout", tool, JSON.stringify(params)], { cwd, ...(signal ? { signal } : {}), maxBuffer: scoutBuffer });
 		if (result.code !== 0) {
 			const status = result.killed ? "was terminated" : `exited with code ${result.code}`;
@@ -50,6 +50,20 @@ export default function (pi: ExtensionAPI) {
 		}),
 		async execute(_id, params, signal, _onUpdate, ctx) {
 			return run("read", params, ctx.cwd, signal);
+		},
+	});
+	pi.registerTool({
+		name: "scout_skill",
+		label: "Scout installed skill",
+		description: "Read a focused range of an installed agent skill by name, with real line numbers. Only SKILL.md and its Markdown or text references are readable.",
+		parameters: Type.Object({
+			name: Type.String({ maxLength: 80, pattern: "^[\\w.@:-]+$" }),
+			path: Type.Optional(Type.String({ maxLength: 200 })),
+			line: Type.Optional(Type.Integer({ minimum: 1 })),
+			limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 120 })),
+		}),
+		async execute(_id, params, signal, _onUpdate, ctx) {
+			return run("skill", params, ctx.cwd, signal);
 		},
 	});
 }

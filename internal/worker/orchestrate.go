@@ -435,7 +435,7 @@ func (w *AgyWorker) Execute(ctx context.Context, params AgyParams, onUpdate Upda
 	col := &agyCollector{}
 	var result Result
 	if discovery || useReviewer {
-		result, err = RunScout(ctx, w.deps.Runner, w.deps.Config, store.AgentDir, modelID, task, cwd, diff, feed)
+		result, err = RunScout(ctx, w.deps.Runner, w.deps.Config, store.AgentDir, modelID, task, cwd, diff, feed, nil)
 	} else {
 		args := []string{
 			"--model", modelID,
