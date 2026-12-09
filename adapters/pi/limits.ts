@@ -17,7 +17,8 @@ export default function (pi: ExtensionAPI) {
 		}
 		const { thinking, max_tokens } = result;
 		if (record(thinking) && typeof thinking.budget_tokens === "number" && typeof max_tokens === "number" && thinking.budget_tokens >= max_tokens) {
-			result.thinking = max_tokens <= 1024 ? { type: "disabled" } : { ...thinking, budget_tokens: max_tokens - 1 };
+			if (max_tokens <= 1024) delete result.thinking;
+			else result.thinking = { ...thinking, budget_tokens: max_tokens - 1 };
 		}
 		return result;
 	});
