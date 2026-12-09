@@ -301,7 +301,7 @@ func (s Store) stageNotes(id string) ([]string, error) {
 func (s Store) SaveHandoff(id string, stage int, markdown string) (string, error) {
 	trimmed := strings.TrimSpace(markdown)
 	content := trimmed + "\n"
-	if trimmed == "" || len(content) > HandoffBytes {
+	if trimmed == "" {
 		return "", errors.New(ErrSaveHandoffInvalid)
 	}
 	outDir := s.StageOutput(id, stage)
@@ -321,7 +321,7 @@ func (s Store) ReadHandoff(id string, stage int) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > HandoffBytes {
+	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return "", "", errors.New(ErrReadHandoffInvalid)
 	}
 	data, err := os.ReadFile(target)
@@ -329,7 +329,7 @@ func (s Store) ReadHandoff(id string, stage int) (string, string, error) {
 		return "", "", err
 	}
 	text := string(data)
-	if strings.TrimSpace(text) == "" || len(data) > HandoffBytes {
+	if strings.TrimSpace(text) == "" {
 		return "", "", errors.New(ErrReadHandoffInvalid)
 	}
 	return target, text, nil

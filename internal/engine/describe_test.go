@@ -125,7 +125,7 @@ func TestDescribeSchemas(t *testing.T) {
 	if !slices.Equal(handoff.Required, []string{"markdown", "outcome"}) || len(handoff.Properties) != 2 {
 		t.Fatalf("mwp_handoff = %+v", handoff)
 	}
-	if markdown := handoff.Properties["markdown"]; *markdown.MinLength != 1 || *markdown.MaxLength != workflow.HandoffBytes {
+	if markdown := handoff.Properties["markdown"]; *markdown.MinLength != 1 || markdown.MaxLength != nil {
 		t.Fatalf("mwp_handoff.markdown = %+v", markdown)
 	}
 	if outcome := handoff.Properties["outcome"]; !slices.Equal(outcome.Enum, []string{"advance", "done", "blocked"}) || outcome.Description != "advance: continue to the next stage. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach." {
@@ -170,7 +170,7 @@ func TestDescribeSchemasMatchTypeBoxShape(t *testing.T) {
 	want := map[string]string{
 		"mwp_start":        `{"type":"object","required":["task"],"properties":{"task":{"type":"string","minLength":1,"maxLength":16384},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":"Entry stage; defaults to research."},"context":{"type":"string","maxLength":16384,"description":"Required after research: findings, decisions, or plan the entry stage builds on."}}}`,
 		"mwp_control":      `{"type":"object","required":["action"],"properties":{"action":{"type":"string","enum":["jump","pause","resume","stop"]},"stage":{"type":"string","enum":["research","design","plan","execute"],"description":"Target stage for jump."},"brief":{"type":"string","maxLength":16384,"description":"For jump: when skipping ahead, everything the target stage relies on; when going back, what to change or redo."}}}`,
-		"mwp_handoff":      `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1,"maxLength":16384},"outcome":{"type":"string","enum":["advance","done","blocked"],"description":"advance: continue to the next stage. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach."}}}`,
+		"mwp_handoff":      `{"type":"object","required":["markdown","outcome"],"properties":{"markdown":{"type":"string","minLength":1},"outcome":{"type":"string","enum":["advance","done","blocked"],"description":"advance: continue to the next stage. done: the run is complete (Research for audit-only tasks, or Execute after review). blocked: the approach cannot work; record the evidence so a recovery pass can find another safe approach."}}}`,
 		"implement_worker": `{"type":"object","required":["prompt"],"properties":{"prompt":{"type":"string","minLength":1,"maxLength":16384,"description":"What to implement or fix in this pass."},"runId":{"type":"string","pattern":"^run-[A-Za-z0-9]{6}$","description":"Filled in automatically in the Execute stage."}}}`,
 	}
 	for _, tool := range desc.Tools {

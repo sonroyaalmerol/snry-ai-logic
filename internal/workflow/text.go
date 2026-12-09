@@ -97,8 +97,8 @@ func EndedWithoutHandoffText(stage int) string {
 const (
 	ErrStageSessionClosed = "This stage session is closed. Resume the current MWP stage instead."
 	ErrNoSavedHandoff     = "This stage has not saved a handoff yet"
-	ErrReadHandoffInvalid = "Expected a nonempty Markdown handoff of at most 16 KiB"
-	ErrSaveHandoffInvalid = "Handoff must be nonempty and at most 16 KiB."
+	ErrReadHandoffInvalid = "Expected a nonempty Markdown handoff"
+	ErrSaveHandoffInvalid = "Handoff must be nonempty."
 
 	ErrReadNotExist        = "That file does not exist. Check the path; earlier handoffs live under the run's NN_stage/output/ folders."
 	ErrReadResearchBlocked = "Research reads source through agy_worker; directly readable here are the task, run notes, scout results, and research.md."

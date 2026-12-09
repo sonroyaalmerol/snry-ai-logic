@@ -482,14 +482,10 @@ func TestSaveAndReadHandoff(t *testing.T) {
 	if _, err := store.SaveHandoff(id, StageResearch, "   "); err == nil || err.Error() != ErrSaveHandoffInvalid {
 		t.Fatalf("expected empty handoff error, got %v", err)
 	}
-	if _, err := store.SaveHandoff(id, StageResearch, strings.Repeat("a", HandoffBytes)); err == nil || err.Error() != ErrSaveHandoffInvalid {
-		t.Fatalf("expected oversized handoff error (16384 + newline = 16385), got %v", err)
-	}
-
-	maxBody := strings.Repeat("a", HandoffBytes-1)
-	path, err := store.SaveHandoff(id, StageResearch, "  "+maxBody+"  ")
+	largeBody := strings.Repeat("a", 100*1024)
+	path, err := store.SaveHandoff(id, StageResearch, "  "+largeBody+"  ")
 	if err != nil {
-		t.Fatalf("expected 16384-byte handoff to save, got %v", err)
+		t.Fatalf("expected large handoff to save, got %v", err)
 	}
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o600 {
@@ -500,7 +496,7 @@ func TestSaveAndReadHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gotPath != path || gotText != maxBody+"\n" {
+	if gotPath != path || gotText != largeBody+"\n" {
 		t.Fatalf("ReadHandoff mismatch: path=%q len=%d", gotPath, len(gotText))
 	}
 
