@@ -194,7 +194,7 @@ func TestHookPreToolUseGatesByStage(t *testing.T) {
 		{name: "design replace_file_content", stage: workflow.StageDesign, tool: "replace_file_content", args: map[string]any{"TargetFile": outside}, deny: workflow.ErrPreExecuteToolBlocked},
 		{name: "design run_command", stage: workflow.StageDesign, tool: "run_command", args: map[string]any{"CommandLine": "ls"}, deny: workflow.ErrPreExecuteToolBlocked},
 		{name: "design unknown tool", stage: workflow.StageDesign, tool: "grep_search", args: map[string]any{"Query": "x"}, deny: workflow.ErrPreExecuteToolBlocked},
-		{name: "design view_file outside the project", stage: workflow.StageDesign, tool: "view_file", args: map[string]any{"AbsolutePath": stranger}, deny: workflow.ErrReadStageBlocked},
+		{name: "design view_file outside the project", stage: workflow.StageDesign, tool: "view_file", args: map[string]any{"AbsolutePath": stranger}},
 		{name: "design view_file of a project file", stage: workflow.StageDesign, tool: "view_file", args: map[string]any{"AbsolutePath": outside, "IncludeLineNumbers": true}},
 		{name: "design view_file of the task", stage: workflow.StageDesign, tool: "view_file", args: map[string]any{"absolute_path": taskMD}},
 		{name: "design read_file", stage: workflow.StageDesign, tool: "read_file", args: map[string]any{"path": outside}},

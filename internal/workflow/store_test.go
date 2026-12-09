@@ -118,6 +118,7 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		filepath.Join(project, ".git", "config"):                       "secret\n",
 		filepath.Join(outside, "secret.txt"):                           "secret\n",
 		filepath.Join(kickRun, "cwd.txt"):                              project,
+		filepath.Join(kickRun, "state.json"):                           "{}\n",
 		filepath.Join(kickRun, "task.md"):                              "task\n",
 		filepath.Join(kickRun, "01_research", "output", "research.md"): "x\n",
 		filepath.Join(kickRun, "01_research", "output", "scout-1.md"):  "x\n",
@@ -163,13 +164,16 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 		".git/config",
 		".git",
 		filepath.Join(kickRun, "cwd.txt"),
-		"escape.txt",
+		filepath.Join(kickRun, "state.json"),
 		"gitconf.txt",
 	} {
 		got := store.StageReadProblem(project, planMarker, blocked)
 		if !strings.Contains(got, "Readable here") || got != ErrReadStageBlocked {
 			t.Fatalf("Plan StageReadProblem(%q) = %q, want %q", blocked, got, ErrReadStageBlocked)
 		}
+	}
+	if got := store.StageReadProblem(project, planMarker, "escape.txt"); got != "" {
+		t.Fatalf("Plan StageReadProblem(a symlink to an outside file) = %q, want empty", got)
 	}
 
 	if got := store.StageReadProblem(project, planMarker, filepath.Join(agentDir, "auth.json")); !strings.Contains(got, "does not exist") || got != ErrReadNotExist {
@@ -185,6 +189,91 @@ func TestGuardrails_StageReadProblem(t *testing.T) {
 	}
 	if got := store.StageReadProblem(project, resMarker, store.ContractPath(0)); got != "" {
 		t.Fatalf("Research StageReadProblem(contract) = %q, want empty", got)
+	}
+	for _, marker := range []ports.Marker{resMarker, {ID: id, Stage: StageDesign}, planMarker} {
+		if got := store.StageReadProblem(project, marker, filepath.Join(outside, "secret.txt")); got != "" {
+			t.Fatalf("Stage %d StageReadProblem(outside file) = %q, want empty", marker.Stage, got)
+		}
+	}
+}
+
+func TestGuardrails_StageListProblem(t *testing.T) {
+	agentDir := t.TempDir()
+	project := t.TempDir()
+	outside := t.TempDir()
+	root := filepath.Dir(project)
+	store := New(agentDir)
+	id := "run-list01"
+	for _, dir := range []string{
+		store.RunDir(id),
+		filepath.Join(project, "internal"),
+		filepath.Join(outside, "nested"),
+		store.Workspace(),
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(store.RunDir(id), "cwd.txt"), []byte(project), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	marker := ports.Marker{ID: id, Stage: StageResearch}
+	tests := []struct {
+		name  string
+		tool  string
+		input string
+		want  string
+	}{
+		{name: "ls outside", tool: "ls", input: outside},
+		{name: "grep outside", tool: "grep", input: outside},
+		{name: "find outside", tool: "find", input: filepath.Join(outside, "nested")},
+		{name: "ls project", tool: "ls", input: project, want: ErrListResearchBlocked},
+		{name: "ls project subdir", tool: "ls", input: filepath.Join(project, "internal"), want: ErrListResearchBlocked},
+		{name: "ls empty input defaults to cwd", tool: "ls", want: ErrListResearchBlocked},
+		{name: "grep project", tool: "grep", input: project, want: ErrListResearchBlocked},
+		{name: "grep ancestor of project", tool: "grep", input: root, want: ErrListResearchBlocked},
+		{name: "find ancestor of project", tool: "find", input: root, want: ErrListResearchBlocked},
+		{name: "ls ancestor of project", tool: "ls", input: root},
+		{name: "grep workspace", tool: "grep", input: store.Workspace(), want: ErrListResearchBlocked},
+		{name: "ls workspace", tool: "ls", input: store.Workspace(), want: ErrListResearchBlocked},
+		{name: "missing path", tool: "ls", input: filepath.Join(outside, "missing"), want: ErrReadNotExist},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := store.StageListProblem(project, marker, tt.tool, tt.input); got != tt.want {
+				t.Fatalf("StageListProblem(%s, %q) = %q, want %q", tt.tool, tt.input, got, tt.want)
+			}
+		})
+	}
+	for _, stage := range []int{StageDesign, StagePlan, StageExecute} {
+		if got := store.StageListProblem(project, ports.Marker{ID: id, Stage: stage}, "ls", outside); got != ErrListResearchBlocked {
+			t.Fatalf("Stage %d StageListProblem(ls outside) = %q, want %q", stage, got, ErrListResearchBlocked)
+		}
+	}
+}
+
+func TestResolveInputExpandsHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "tilde only", raw: "~", want: home},
+		{name: "tilde path", raw: "~/notes.md", want: filepath.Join(home, "notes.md")},
+		{name: "unknown user", raw: "~someone/notes.md", want: filepath.Join("/cwd", "~someone/notes.md")},
+		{name: "absolute", raw: "/tmp/notes.md", want: "/tmp/notes.md"},
+		{name: "relative", raw: "notes.md", want: filepath.Join("/cwd", "notes.md")},
+		{name: "empty", raw: "", want: "/cwd"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ResolveInput("/cwd", tt.raw); got != tt.want {
+				t.Fatalf("ResolveInput(%q) = %q, want %q", tt.raw, got, tt.want)
+			}
+		})
 	}
 }
 

@@ -80,6 +80,25 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 	if marker.Stage == workflow.StageExecute || ev.ToolName == ToolMWPHandoff || ev.ToolName == ToolMWPControl {
 		return nil, nil
 	}
+	if marker.Stage == workflow.StageResearch {
+		if slices.Contains(workflow.ResearchWebTools, ev.ToolName) {
+			return nil, nil
+		}
+		if slices.Contains(workflow.ResearchListTools, ev.ToolName) {
+			path := ""
+			if value, present := ev.Input["path"]; present {
+				text, ok := value.(string)
+				if !ok {
+					return &workflow.Block{Block: true, Reason: workflow.ErrPreExecuteToolBlocked}, nil
+				}
+				path = text
+			}
+			if reason := e.store.StageListProblem(e.host.Session().Cwd(), marker, ev.ToolName, path); reason != "" {
+				return &workflow.Block{Block: true, Reason: reason}, nil
+			}
+			return nil, nil
+		}
+	}
 	if ev.ToolName == "read" {
 		if path, ok := ev.Input["path"].(string); ok {
 			if reason := e.store.StageReadProblem(e.host.Session().Cwd(), marker, path); reason != "" {
@@ -318,7 +337,8 @@ func (e *Engine) activateStage(marker ports.Marker) {
 	case workflow.StageExecute:
 		wanted = append(slices.DeleteFunc(slices.Clone(active), func(name string) bool { return name == ToolMWPStart }), worker.ToolImplementWorkerName)
 	case workflow.StageResearch:
-		wanted = []string{"read", worker.ToolAgyWorkerName}
+		wanted = append([]string{"read", worker.ToolAgyWorkerName}, workflow.ResearchListTools...)
+		wanted = append(wanted, workflow.ResearchWebTools...)
 	default:
 		wanted = []string{"read"}
 	}

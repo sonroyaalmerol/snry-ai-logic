@@ -1,6 +1,6 @@
 # Design
 
-**Inputs:** The run's `task.md`, `research.md` and scout results, any run notes named in the kickoff, and project source via `read` (read-only) to confirm signatures and call sites. Read only what the design needs.
+**Inputs:** The run's `task.md`, `research.md` and scout results, any run notes named in the kickoff, and project source or files outside the repository named by the task via `read` (read-only) to confirm signatures and call sites. Read only what the design needs.
 
 Choose an approach. Compare meaningful alternatives, document trade-offs, describe interfaces and constraints, and state how to tell if the design works. Decide consequential choices yourself, favoring the safest option that meets the task, and record the reasoning. Operator overrides win over your preference.
 

@@ -769,6 +769,20 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectPass("read", map[string]any{"path": e.store.ContractPath(0)})
 	expectBlock("read", map[string]any{"path": filepath.Join(e.project, ".git", "config")}, workflow.ErrReadResearchBlocked)
 	expectBlock("read", map[string]any{"path": filepath.Join(runDir, "cwd.txt")}, workflow.ErrReadResearchBlocked)
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "notes.md")
+	must(t, os.WriteFile(outsideFile, []byte("notes\n"), 0o600))
+	expectPass("read", map[string]any{"path": outsideFile})
+	expectPass("web_enable", map[string]any{})
+	expectPass("web_search", map[string]any{"query": "go 1.26 release notes"})
+	expectPass("ollama_web_fetch", map[string]any{"url": "https://example.com"})
+	expectPass("grep", map[string]any{"path": outsideDir})
+	expectPass("find", map[string]any{"path": outsideDir})
+	expectPass("ls", map[string]any{"path": outsideDir})
+	expectBlock("grep", map[string]any{"path": e.project}, workflow.ErrListResearchBlocked)
+	expectBlock("find", map[string]any{"path": filepath.Dir(e.project)}, workflow.ErrListResearchBlocked)
+	expectBlock("ls", map[string]any{}, workflow.ErrListResearchBlocked)
+	expectBlock("grep", map[string]any{"path": 5}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("bash", map[string]any{"command": "ls"}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("edit", map[string]any{"path": "retry.go"}, workflow.ErrPreExecuteToolBlocked)
 	expectPass("mwp_handoff", map[string]any{"markdown": "x"})
@@ -797,6 +811,8 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectBlock("read", map[string]any{"path": filepath.Join(e.agentDir, "auth.json")}, workflow.ErrReadNotExist)
 	expectBlock("read", map[string]any{"path": 5}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("read", map[string]any{}, workflow.ErrPreExecuteToolBlocked)
+	expectBlock("web_search", map[string]any{"query": "go 1.26 release notes"}, workflow.ErrPreExecuteToolBlocked)
+	expectBlock("grep", map[string]any{"path": outsideDir}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("agy_worker", map[string]any{"prompt": "x"}, workflow.ErrWorkerResearchOnly)
 	expectBlock("edit", map[string]any{"path": "retry.go"}, workflow.ErrPreExecuteToolBlocked)
 	expectBlock("implement_worker", map[string]any{"prompt": "x"}, workflow.ErrImplementWorkerStage)
@@ -832,6 +848,19 @@ func TestGuardrails_ToolCallGating(t *testing.T) {
 	expectPass("bash", map[string]any{"command": "go test ./..."})
 	expectPass("read", map[string]any{"path": "retry.go"})
 	expectPass("read", map[string]any{"path": ".git/config"})
+}
+
+func TestGuardrails_ResearchActivatesWebAndListTools(t *testing.T) {
+	e := newEnv(t)
+	all := append(e.fake.All(), workflow.ResearchListTools...)
+	all = append(all, workflow.ResearchWebTools...)
+	e.fake.SetAllTools(all)
+	e.startResearch(startPrompt)
+	want := []string{"read", "agy_worker"}
+	want = append(want, workflow.ResearchListTools...)
+	want = append(want, workflow.ResearchWebTools...)
+	want = append(want, "mwp_handoff", "mwp_control")
+	e.expectActive(want...)
 }
 
 func equalJSON(a, b map[string]any) bool {

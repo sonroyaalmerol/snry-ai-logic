@@ -1,6 +1,6 @@
 # Plan
 
-**Inputs:** The run's `task.md`, `design.md`, earlier handoffs such as `research.md`, any run notes named in the kickoff, and project source via `read` (read-only) to confirm signatures, call sites, and test locations. Read only what the plan needs.
+**Inputs:** The run's `task.md`, `design.md`, earlier handoffs such as `research.md`, any run notes named in the kickoff, and project source or files outside the repository named by the task via `read` (read-only) to confirm signatures, call sites, and test locations. Read only what the plan needs.
 
 Turn the design into ordered, file-specific changes and focused verification commands. Record dependencies and non-goals. For each fact Execute must confirm, give a fallback path so Execute can adapt instead of stopping. No project edits.
 

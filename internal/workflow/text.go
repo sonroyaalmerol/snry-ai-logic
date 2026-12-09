@@ -22,7 +22,7 @@ const (
 	ErrWorkerResearchOnly    = "Use the worker only for this run's Research discovery."
 	ErrImplementWorkerStage  = "The implementation worker runs only in Execute."
 	ErrExecuteDirectWrite    = "In Execute you orchestrate: send code changes to implement_worker with precise instructions, then verify. You may write only the run's notes such as execution.md."
-	ErrPreExecuteToolBlocked = "Before Execute only read, the stage tools, and mwp_handoff are available."
+	ErrPreExecuteToolBlocked = "Before Execute only read, the stage tools, Research's web and outside-repo listing tools, and mwp_handoff are available."
 
 	StatusStageFmt       = "MWP %s: %s"
 	StatusPausingFmt     = "MWP %s: %s (pausing)"
@@ -101,8 +101,9 @@ const (
 	ErrSaveHandoffInvalid = "Handoff must be nonempty."
 
 	ErrReadNotExist        = "That file does not exist. Check the path; earlier handoffs live under the run's NN_stage/output/ folders."
-	ErrReadResearchBlocked = "Research reads source through agy_worker; directly readable here are the task, run notes, scout results, and research.md."
-	ErrReadStageBlocked    = "Readable here: the task, run notes, earlier stage handoffs, and project files (read-only)."
+	ErrReadResearchBlocked = "Research reads repository source through agy_worker; directly readable are the task, run notes, scout results, research.md, and files outside the repository."
+	ErrReadStageBlocked    = "Readable here: the task, run notes, earlier stage handoffs, project files (read-only), and files outside the repository."
+	ErrListResearchBlocked = "grep, find, and ls in Research only work on paths outside the repository and its parent directories; repository source goes through agy_worker."
 
 	FollowUpNoteFmt = "\nFollow-up to %s. Its final handoff is in prior.md; resolve references such as \"it\" or \"those\" against it.\n"
 
