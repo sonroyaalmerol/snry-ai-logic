@@ -241,6 +241,118 @@ func TestGuardrails_ShouldStartFollowUp(t *testing.T) {
 	}
 }
 
+func TestIntentCorpus(t *testing.T) {
+	cases := []struct {
+		text       string
+		label      string
+		fresh      bool
+		afterDone  bool
+		routerOnly bool
+	}{
+		{text: "i want you to check this project for obvious bugs and maybe feature suggestions", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "i want you to check and see if there are any obvious bugs and issues that exists in this project", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "i want you to check and see if there are any bugs in this project that is subtle and leak", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "audit the repository for defects: logic bugs, race conditions, unhandled errors and leaks", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "i want you to redesign the packaging and installation flow", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "i want you to rewrite the worker runner", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "implement the router changes and add tests", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "refactor the engine and keep every test green", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "i want you to nuke the existing subagents md and skills for pi", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "i need a complete refactor of the project structure to the standard golang", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "i want you to remove all the hardcoded models and make this configurable", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "i want you to clean up all documentation in the project", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "i want us to load balance based on token quota availability", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "considering our current architecture is there still a point in using a good model as the orchestrator", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "i want you to make sure this works even if the primary model is not claude", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "i want us to follow this paper: https://arxiv.org/abs/2603.16021", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "resolve all risks", label: "substantial-followup", fresh: false, afterDone: true},
+		{text: "resolve all remaining risks", label: "substantial-followup", fresh: false, afterDone: true},
+		{text: "i want you to resolve the remaining risks", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "let's resolve the risks especially the 2nd one", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "let's resolve all the issues", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "resolve all issues first ten push", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "yes go ahead and resolve the remaining issues", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "now i need you to resolve this issue: 403 on /api", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "go ahead and resolve all that", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "go ahead and resolve all bugs", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "yes go ahead and resolve", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "let's make sure we resolve that gap", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "make sure to resolve the gaps. add tests to avoid regression", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "make sure we resolve the windows test issue", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "now, i want you to fix the premature timeout issue", label: "substantial-followup", fresh: false, afterDone: true},
+		{text: "let's resolve all the risks. also, make sure ollama-cloud is in the listing of candidates", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "please resolve the remaining risks", label: "substantial-followup", fresh: true, afterDone: true},
+		{text: "let's fix all the failing tests", label: "substantial-followup", fresh: false, afterDone: true},
+		{text: "fix the typo in all docs", label: "small-fix", fresh: false, afterDone: false},
+		{text: "done", label: "small-fix", fresh: false, afterDone: false},
+		{text: "cd", label: "small-fix", fresh: false, afterDone: false},
+		{text: "installed ffmpeg", label: "small-fix", fresh: false, afterDone: false},
+		{text: "continue", label: "small-fix", fresh: false, afterDone: false},
+		{text: "i just reloaded", label: "small-fix", fresh: false, afterDone: false},
+		{text: "let's undo the force", label: "small-fix", fresh: false, afterDone: false},
+		{text: "force use z.ai instead", label: "small-fix", fresh: false, afterDone: false},
+		{text: "try it again", label: "small-fix", fresh: false, afterDone: false},
+		{text: "just commit the code you don't own for this if you think it is appropriate", label: "small-fix", fresh: false, afterDone: false},
+		{text: "please update my configs so i can try it myself", label: "small-fix", fresh: false, afterDone: false},
+		{text: "make sure to deploy the fix", label: "small-fix", fresh: false, afterDone: false},
+		{text: "the mwp method, where does it write the tree?", label: "question", fresh: false, afterDone: false},
+		{text: "can we just always have it like that? no need to opt-in?", label: "question", fresh: false, afterDone: false},
+		{text: "does it actually follow the idea of the paper?", label: "question", fresh: false, afterDone: false},
+		{text: "is gemma4 the best option for this?", label: "question", fresh: false, afterDone: false},
+		{text: "did you push this already to remote repo?", label: "question", fresh: false, afterDone: false},
+		{text: "did you put in my configs the cloudflare stuff already?", label: "question", fresh: false, afterDone: false},
+		{text: "what do i need to run for you to have libraries", label: "question", fresh: false, afterDone: false},
+		{text: "why did you just use kimi-k3.1-pro for research? optimize the logic behind this", label: "question", fresh: false, afterDone: false},
+		{text: "i was told there was a queued-task resource leak in PrepareQueue error path. is that also true?", label: "question", fresh: false, afterDone: false},
+		{text: "can you check and see if you're able to resolve it?", label: "question", fresh: false, afterDone: false},
+		{text: "what are the remaining risks?", label: "question", fresh: false, afterDone: false},
+		{text: "should we resolve all risks?", label: "question", fresh: false, afterDone: false},
+		{text: "how would you refactor the backup scheduler?", label: "question", fresh: false, afterDone: false},
+		{text: "why did my model selection change to another model?", label: "question", fresh: false, afterDone: false},
+		{text: "go ahead and push", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "go ahead", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "go", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "push repo", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "push to the repo and create a PR without description", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "i do prefer option 1. let's do implementation of a plugin adapter", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "let's continue with the implementation", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "ok, fix it", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "yes", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "perfect, ship it", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "commit", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "go ahead and do complete cutover", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "go ahead and commit", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "try using antigravity for the worker this time", label: "approval-chat", fresh: false, afterDone: false},
+		{text: "thanks", label: "approval-chat", fresh: false, afterDone: false},
+	}
+	for _, tc := range cases {
+		fresh := ShouldStartWorkflowWith(tc.text, nil)
+		follow := ShouldStartFollowUpWith(tc.text, nil)
+		if fresh != tc.fresh {
+			t.Fatalf("ShouldStartWorkflowWith(%q) = %v, want %v", tc.text, fresh, tc.fresh)
+		}
+		if (fresh || follow) != tc.afterDone {
+			t.Fatalf("after a done run %q = %v, want %v", tc.text, fresh || follow, tc.afterDone)
+		}
+		switch tc.label {
+		case "question", "approval-chat", "small-fix":
+			if fresh || follow {
+				t.Fatalf("%q is %s and must not start a run", tc.text, tc.label)
+			}
+		case "substantial-followup":
+			if !follow {
+				t.Fatalf("%q is a substantial follow-up but does not start a run", tc.text)
+			}
+		case "substantial-new":
+			if tc.routerOnly == (fresh || follow) {
+				t.Fatalf("%q routerOnly = %v with fresh/follow = %v/%v", tc.text, tc.routerOnly, fresh, follow)
+			}
+		default:
+			t.Fatalf("unknown label %q for %q", tc.label, tc.text)
+		}
+	}
+}
+
 func TestHandoffByteCap(t *testing.T) {
 	if HandoffBytes != 16384 {
 		t.Fatalf("HandoffBytes = %d, want 16384", HandoffBytes)
