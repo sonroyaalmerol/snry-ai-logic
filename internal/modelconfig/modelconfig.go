@@ -18,6 +18,14 @@ const (
 	overrideKey = "models"
 
 	AntigravityProvider = "antigravity"
+
+	SkillsAuto    = "auto"
+	SkillsLexical = "lexical"
+	SkillsOff     = "off"
+
+	defaultSkillsMax = 5
+	minSkillsMax     = 1
+	maxSkillsMax     = 10
 )
 
 var (
@@ -36,6 +44,7 @@ type Config struct {
 	Preferences      []string       `json:"preferences"`
 	ExcludeProviders []string       `json:"excludeProviders,omitempty"`
 	Router           *Router        `json:"router,omitempty"`
+	Skills           *Skills        `json:"skills,omitempty"`
 }
 
 type layer struct {
@@ -49,6 +58,26 @@ type layer struct {
 	Preferences      *[]string        `json:"preferences"`
 	ExcludeProviders *[]string        `json:"excludeProviders"`
 	Router           *Router          `json:"router"`
+	Skills           *Skills          `json:"skills"`
+}
+
+type Skills struct {
+	Mode string `json:"mode,omitempty"`
+	Max  int    `json:"max,omitempty"`
+}
+
+func (c Config) SkillsConfig() Skills {
+	out := Skills{Mode: SkillsAuto, Max: defaultSkillsMax}
+	if c.Skills != nil {
+		if c.Skills.Mode != "" {
+			out.Mode = c.Skills.Mode
+		}
+		if c.Skills.Max != 0 {
+			out.Max = c.Skills.Max
+		}
+	}
+	out.Max = min(max(out.Max, minSkillsMax), maxSkillsMax)
+	return out
 }
 
 func Path(agentDir string) string {
@@ -139,6 +168,9 @@ func (c *Config) apply(raw []byte, subject string) error {
 	if l.Router != nil {
 		c.Router = l.Router
 	}
+	if l.Skills != nil {
+		c.Skills = l.Skills
+	}
 	return nil
 }
 
@@ -208,6 +240,13 @@ func (c Config) Validate() error {
 	if c.Router != nil {
 		if err := c.Router.Validate(); err != nil {
 			return fmt.Errorf("router: %w", err)
+		}
+	}
+	if c.Skills != nil {
+		switch c.Skills.Mode {
+		case "", SkillsAuto, SkillsLexical, SkillsOff:
+		default:
+			return fmt.Errorf("skills: %q is not %q, %q or %q", c.Skills.Mode, SkillsAuto, SkillsLexical, SkillsOff)
 		}
 	}
 	return nil

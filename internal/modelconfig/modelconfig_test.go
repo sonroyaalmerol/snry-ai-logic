@@ -330,3 +330,76 @@ func writeFile(t *testing.T, dir, body string) {
 		t.Fatal(err)
 	}
 }
+
+func TestSkillsConfigDefaultsAndClamping(t *testing.T) {
+	got := (modelconfig.Config{}).SkillsConfig()
+	if got.Mode != modelconfig.SkillsAuto || got.Max != 5 {
+		t.Fatalf("SkillsConfig defaults = %+v, want auto with 5", got)
+	}
+	cases := []struct {
+		body string
+		mode string
+		max  int
+	}{
+		{`{"skills":{"mode":"lexical","max":8}}`, modelconfig.SkillsLexical, 8},
+		{`{"skills":{"mode":"off"}}`, modelconfig.SkillsOff, 5},
+		{`{"skills":{"max":10}}`, modelconfig.SkillsAuto, 10},
+		{`{"skills":{"max":99}}`, modelconfig.SkillsAuto, 10},
+		{`{"skills":{"max":-4}}`, modelconfig.SkillsAuto, 1},
+		{`{"skills":{"max":0}}`, modelconfig.SkillsAuto, 5},
+		{`{}`, modelconfig.SkillsAuto, 5},
+	}
+	for _, tc := range cases {
+		dir := t.TempDir()
+		writeFile(t, dir, tc.body)
+		cfg, err := modelconfig.Load(dir, nil)
+		if err != nil {
+			t.Fatalf("Load(%s) err = %v", tc.body, err)
+		}
+		if got := cfg.SkillsConfig(); got.Mode != tc.mode || got.Max != tc.max {
+			t.Fatalf("SkillsConfig(%s) = %+v, want %s/%d", tc.body, got, tc.mode, tc.max)
+		}
+	}
+}
+
+func TestSkillsConfigLayeredOverride(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"skills":{"mode":"lexical","max":8}}`)
+	cfg, err := modelconfig.Load(dir, json.RawMessage(`{"skills":{"max":3}}`))
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	if got := cfg.SkillsConfig(); got.Mode != modelconfig.SkillsAuto || got.Max != 3 {
+		t.Fatalf("SkillsConfig after override = %+v, want auto/3", got)
+	}
+	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"skills":{"mode":"off","max":2}}`))
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	if got := cfg.SkillsConfig(); got.Mode != modelconfig.SkillsOff || got.Max != 2 {
+		t.Fatalf("SkillsConfig after full override = %+v, want off/2", got)
+	}
+	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"skills":null}`))
+	if err != nil {
+		t.Fatalf("Load err = %v", err)
+	}
+	if got := cfg.SkillsConfig(); got.Mode != modelconfig.SkillsLexical || got.Max != 8 {
+		t.Fatalf("a null override must keep the file value: %+v", got)
+	}
+}
+
+func TestSkillsConfigRejectsUnknownMode(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"skills":{"mode":"bogus"}}`)
+	_, err := modelconfig.Load(dir, nil)
+	if err == nil || !strings.Contains(err.Error(), "skills:") {
+		t.Fatalf("Load err = %v, want a skills error", err)
+	}
+	writeFile(t, dir, `{"skills":{"mode":"auto"}}`)
+	if _, err := modelconfig.Load(dir, nil); err != nil {
+		t.Fatalf("Load(auto) err = %v", err)
+	}
+	if _, err := modelconfig.Load(t.TempDir(), json.RawMessage(`{"skills":{"mode":"nope"}}`)); err == nil {
+		t.Fatalf("an unknown override mode must fail")
+	}
+}
