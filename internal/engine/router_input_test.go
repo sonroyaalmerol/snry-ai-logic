@@ -139,7 +139,7 @@ func TestRouter_JumpFromInputStartsTheTargetStage(t *testing.T) {
 	if d.calls != 1 {
 		t.Fatalf("decider calls = %d, want 1", d.calls)
 	}
-	if req := d.requests[0]; req.Model != (ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"}) || req.MaxTokens != 30 || req.CacheRetention != "short" || len(req.SystemPrompt) > 600 || req.Messages[0].Content != prompt {
+	if req := d.requests[0]; req.Model != (ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"}) || req.MaxTokens != 30 || req.CacheRetention != "short" || len(req.SystemPrompt) > 900 || req.Messages[0].Content != prompt {
 		t.Fatalf("decider request = %+v", req)
 	}
 

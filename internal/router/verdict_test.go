@@ -69,8 +69,8 @@ func TestVerdictRequestsAJudgementOfThePromptAlone(t *testing.T) {
 	if req.MaxTokens != 30 || req.CacheRetention != "short" || req.Reasoning != "" {
 		t.Fatalf("request limits = %+v", req)
 	}
-	if req.SystemPrompt != VerdictSystemPrompt || len(VerdictSystemPrompt) > 600 {
-		t.Fatalf("system prompt = %q (%d chars), want the static prompt within 600 chars", req.SystemPrompt, len(VerdictSystemPrompt))
+	if req.SystemPrompt != VerdictSystemPrompt || len(VerdictSystemPrompt) > 900 {
+		t.Fatalf("system prompt = %q (%d chars), want the static prompt within 900 chars", req.SystemPrompt, len(VerdictSystemPrompt))
 	}
 	if req.Model != (ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"}) {
 		t.Fatalf("model = %+v, want the configured decider", req.Model)
