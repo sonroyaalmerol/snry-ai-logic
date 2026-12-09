@@ -261,7 +261,7 @@ func TestIntentCorpus(t *testing.T) {
 		{text: "i want you to rewrite the worker runner", label: "substantial-new", fresh: true, afterDone: true},
 		{text: "implement the router changes and add tests", label: "substantial-new", fresh: true, afterDone: true},
 		{text: "refactor the engine and keep every test green", label: "substantial-new", fresh: true, afterDone: true},
-		{text: "i want you to nuke the existing subagents md and skills for pi", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "i want you to nuke the existing subagents md and skills for pi", label: "substantial-new", fresh: true, afterDone: true},
 		{text: "i need a complete refactor of the project structure to the standard golang", label: "substantial-new", fresh: true, afterDone: true},
 		{text: "i want you to remove all the hardcoded models and make this configurable", label: "substantial-new", fresh: true, afterDone: true},
 		{text: "i want you to clean up all documentation in the project", label: "substantial-new", fresh: false, afterDone: true},
@@ -277,13 +277,18 @@ func TestIntentCorpus(t *testing.T) {
 		{text: "now i want you to optimize the classifier further with all existing conversations i have with pi. with my prompts", label: "substantial-new", fresh: true, afterDone: true},
 		{text: "i need a streamlined packaging/installation process for this. right now, it only support pi coding agent", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
 		{text: "i need you to automatically parse latest csv livebench from the XHR in https://livebench.ai/#/", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
-		{text: "let's use go 1.27 for everything (latest). update all dependencies as well", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "let's use go 1.27 for everything (latest). update all dependencies as well", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "let's remove pi-agy while you're at it as it seems to be useless now", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "did not finish last task. also, i want the classifier model to determine what best value model to use for the reviewer as well.", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "another thing to consider, i have opencode-go subscription as well. we need to load balance based on token quota availability. glm has the most, ollama-cloud second, opencode-go last.", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "Can you wire up OpenTelemetry tracing through all the services?", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "port the cli to go", label: "substantial-new", fresh: true, afterDone: true},
 		{text: "make sure we gitignore irrelevant stuff to our repository. clean up our repository. clean up legacy artifacts", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
 		{text: "now can we make sure the \"subagents\" make use of the existing skills as much as possible? maybe even implement making use of classifier to identify which available skills can possibly help based on the prompt", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
-		{text: "i want us to do a cutover for our local pi config", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "i want us to do a cutover for our local pi config", label: "substantial-new", fresh: true, afterDone: true},
 		{text: "i also need model/s dedicated for compacting. we should create/add a pi extension that would ensure that that specific model compacts the context", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
-		{text: "i want us to load balance based on token quota availability", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
-		{text: "considering our current architecture is there still a point in using a good model as the orchestrator", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
+		{text: "i want us to load balance based on token quota availability", label: "substantial-new", fresh: true, afterDone: true},
+		{text: "considering our current architecture is there still a point in using a good model as the orchestrator", label: "question", fresh: false, afterDone: false},
 		{text: "i want you to make sure this works even if the primary model is not claude", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
 		{text: "i want us to follow this paper: https://arxiv.org/abs/2603.16021", label: "substantial-new", fresh: false, afterDone: false, routerOnly: true},
 		{text: "resolve all risks", label: "substantial-followup", fresh: false, afterDone: true},
@@ -308,8 +313,15 @@ func TestIntentCorpus(t *testing.T) {
 		{text: "let's resolve all the risks. also, make sure ollama-cloud is in the listing of candidates", label: "substantial-followup", fresh: true, afterDone: true},
 		{text: "please resolve the remaining risks", label: "substantial-followup", fresh: true, afterDone: true},
 		{text: "let's fix all the failing tests", label: "substantial-followup", fresh: false, afterDone: true},
+		{text: "fix all the review comments", label: "substantial-followup", fresh: false, afterDone: true},
 		{text: "fix the typo in all docs", label: "small-fix", fresh: false, afterDone: false},
 		{text: "remove all", label: "small-fix", fresh: false, afterDone: false},
+		{text: "Change the default port to 8081.", label: "small-fix", fresh: false, afterDone: false},
+		{text: "remove all the debug prints", label: "small-fix", fresh: false, afterDone: false},
+		{text: "completely remove the unused import", label: "small-fix", fresh: false, afterDone: false},
+		{text: "remove the unused import as it is unused", label: "small-fix", fresh: false, afterDone: false},
+		{text: "i want the output to be shorter", label: "small-fix", fresh: false, afterDone: false},
+		{text: "please follow the proper workflow when resolving these issues", label: "small-fix", fresh: false, afterDone: false},
 		{text: "improve the error message", label: "small-fix", fresh: false, afterDone: false},
 		{text: "fix the error message", label: "small-fix", fresh: false, afterDone: false},
 		{text: "please remove the whole comment block in main.go", label: "small-fix", fresh: false, afterDone: false},
@@ -332,7 +344,7 @@ func TestIntentCorpus(t *testing.T) {
 		{text: "did you push this already to remote repo?", label: "question", fresh: false, afterDone: false},
 		{text: "did you put in my configs the cloudflare stuff already?", label: "question", fresh: false, afterDone: false},
 		{text: "what do i need to run for you to have libraries", label: "question", fresh: false, afterDone: false},
-		{text: "why did you just use kimi-k3.1-pro for research? optimize the logic behind this", label: "question", fresh: false, afterDone: false},
+		{text: "why did you just use kimi-k3.1-pro for research? optimize the logic behind this", label: "substantial-new", fresh: true, afterDone: true},
 		{text: "i was told there was a queued-task resource leak in PrepareQueue error path. is that also true?", label: "question", fresh: false, afterDone: false},
 		{text: "can you check and see if you're able to resolve it?", label: "question", fresh: false, afterDone: false},
 		{text: "what are the remaining risks?", label: "question", fresh: false, afterDone: false},
@@ -371,7 +383,7 @@ func TestIntentCorpus(t *testing.T) {
 		{text: "now, where is agy getting used? i mean antigravity with its models?", label: "question", fresh: false, afterDone: false},
 		{text: "actually, considering this paper: https://arxiv.org/html/2603.16021v1 would having subagents be against the philosophy?", label: "question", fresh: false, afterDone: false},
 		{text: "just now, it chose zai/glm-4.7 as a implementer when it's not even in livebench anymore due to how old it is. how did it even get here", label: "question", fresh: false, afterDone: false},
-		{text: "uhm why did you just use kimi-k3.1-pro for research? optimize the logic behind this. kimi is known to be pretty expensive", label: "question", fresh: false, afterDone: false},
+		{text: "uhm why did you just use kimi-k3.1-pro for research? optimize the logic behind this. kimi is known to be pretty expensive", label: "substantial-new", fresh: true, afterDone: true},
 		{text: "can you check for bugs in this?", label: "question", fresh: false, afterDone: false},
 		{text: "did you check for leaks in the runner?", label: "question", fresh: false, afterDone: false},
 		{text: "thanks", label: "approval-chat", fresh: false, afterDone: false},
@@ -468,6 +480,25 @@ func TestGuardrails_IsQuestion(t *testing.T) {
 	for _, input := range []string{"how would you refactor the backup scheduler", "what? now", "done", "? maybe", ""} {
 		if IsQuestion(input) {
 			t.Errorf("IsQuestion(%q) = true, want false", input)
+		}
+	}
+}
+
+func TestIsSteer(t *testing.T) {
+	cases := []struct {
+		input string
+		want  bool
+	}{
+		{"please follow the proper workflow when resolving these issues", true},
+		{"follow the plan", true},
+		{"stick to our process", true},
+		{"i want us to follow this paper: https://x", false},
+		{"fix the scheduler", false},
+		{"follow up on the failing tests later?", false},
+	}
+	for _, tc := range cases {
+		if got := IsSteer(tc.input); got != tc.want {
+			t.Fatalf("IsSteer(%q) = %v, want %v", tc.input, got, tc.want)
 		}
 	}
 }

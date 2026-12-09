@@ -38,7 +38,7 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRouterSwitchingFmt, workflow.Stages[action.Stage].Label))
 		return InputResult{Action: InputHandled, SendAfter: &ports.SendSpec{Text: NextAuto, Opts: ports.SendOpts{ExpandTemplates: true}}}, true
 	case router.ActionStart:
-		if workflow.IsQuestion(ev.Text) {
+		if workflow.IsQuestion(ev.Text) || workflow.IsSteer(ev.Text) {
 			return InputResult{}, false
 		}
 		if !e.inGit(ctx, sess.Cwd()) {
