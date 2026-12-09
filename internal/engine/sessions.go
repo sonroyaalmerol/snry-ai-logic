@@ -45,6 +45,7 @@ func (e *Engine) resetRuntimeState() {
 	e.nudges = map[string]int{}
 	e.baseTools = nil
 	e.failure = nil
+	e.adhoc = nil
 	e.mu.Unlock()
 	e.agy.ClearAwaiting()
 	e.impl.ClearSkipped()
@@ -53,7 +54,7 @@ func (e *Engine) resetRuntimeState() {
 func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Block, map[string]any) {
 	marker, live := e.liveMarker()
 	if !live {
-		return nil, nil
+		return e.adhocGate(ev), nil
 	}
 	switch ev.ToolName {
 	case "agy_worker":
@@ -88,6 +89,36 @@ func (e *Engine) OnToolCall(ctx context.Context, ev ToolCallEvent) (*workflow.Bl
 		}
 	}
 	return &workflow.Block{Block: true, Reason: workflow.ErrPreExecuteToolBlocked}, nil
+}
+
+func (e *Engine) adhocGate(ev ToolCallEvent) *workflow.Block {
+	if ev.ToolName != "edit" && ev.ToolName != "write" {
+		return nil
+	}
+	if !e.afterCompletedRun() {
+		return nil
+	}
+	path, ok := ev.Input["path"].(string)
+	if !ok || path == "" {
+		return nil
+	}
+	target := workflow.ResolveInput(e.host.Session().Cwd(), strings.TrimPrefix(path, "@"))
+	if target == "" {
+		return nil
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.adhoc == nil {
+		e.adhoc = map[string]struct{}{}
+	}
+	if _, seen := e.adhoc[target]; seen {
+		return nil
+	}
+	if len(e.adhoc) >= adhocFileBudget {
+		return &workflow.Block{Block: true, Reason: workflow.ErrAdhocBudget}
+	}
+	e.adhoc[target] = struct{}{}
+	return nil
 }
 
 func cloneInput(input map[string]any) map[string]any {
@@ -138,6 +169,9 @@ func bindStageWorker(marker ports.Marker, input map[string]any) (*workflow.Block
 func (e *Engine) OnInput(ctx context.Context, ev InputEvent) InputResult {
 	if ev.Source != SourceExtension {
 		e.agy.ClearAwaiting()
+		e.mu.Lock()
+		e.adhoc = nil
+		e.mu.Unlock()
 	}
 	if e.onInputAvailability(ctx, ev) {
 		return InputResult{Action: InputHandled}

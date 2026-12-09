@@ -34,6 +34,7 @@ const (
 
 	gitProbeTimeout = 2500 * time.Millisecond
 	gitProbeBuffer  = 4096
+	adhocFileBudget = 3
 )
 
 const (

@@ -12,6 +12,7 @@ const (
 	ErrExecuteNeedsImplement = "Execute changes go through implement_worker. Delegate the plan to it, then review and verify the result yourself. If no implementation model is available, use outcome blocked."
 	ErrResearchNeedsDiscover = "Run agy_worker discovery for this run before saving the Research handoff."
 	ErrMidStageCannotEnd     = "Design and Plan cannot end the run. Use outcome advance, or blocked with the evidence for a recovery pass."
+	ErrAdhocBudget           = "The last MWP run finished and this request already changes more than 3 files. Substantial work goes through MWP: call mwp_start with a self-contained task, the fitting entry stage (execute when the change is concrete) and context from the finished run, or stop and ask the operator. Small localized fixes stay allowed."
 
 	ErrJumpCurrentStage = "That is the current stage; keep working here instead."
 	ErrJumpNeedsTarget  = "Jump needs a target stage."

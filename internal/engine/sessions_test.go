@@ -380,6 +380,109 @@ func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
 	})
 }
 
+func TestGuardrails_AdhocEditBudget(t *testing.T) {
+	finished := func(t *testing.T) (*env, string) {
+		t.Helper()
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		e.advanceTo(workflow.StageExecute)
+		e.receipt(id, "implement", e.store.ArtifactPath(id, 3))
+		e.handoff("# Executed", "done")
+		e.nextAuto()
+		if st := e.readState(id); !st.Completed || st.Cancelled || st.Escalated {
+			t.Fatalf("state after finish = %+v", st)
+		}
+		return e, id
+	}
+	call := func(e *env, tool, path string) *workflow.Block {
+		t.Helper()
+		blk, mutated := e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: tool, Input: map[string]any{"path": path}})
+		if mutated != nil {
+			t.Fatalf("%s %s mutated input = %v", tool, path, mutated)
+		}
+		return blk
+	}
+	expectPass := func(e *env, tool, path string) {
+		t.Helper()
+		if blk := call(e, tool, path); blk != nil {
+			t.Fatalf("%s %s = %+v, want pass", tool, path, blk)
+		}
+	}
+	expectBlocked := func(e *env, tool, path string) {
+		t.Helper()
+		if blk := call(e, tool, path); blk == nil || !blk.Block || blk.Reason != workflow.ErrAdhocBudget {
+			t.Fatalf("%s %s = %+v, want the ad-hoc budget block", tool, path, blk)
+		}
+	}
+
+	t.Run("fourth distinct file is blocked", func(t *testing.T) {
+		e, _ := finished(t)
+		expectPass(e, "edit", "a.go")
+		expectPass(e, "edit", "b.go")
+		expectPass(e, "edit", "a.go")
+		expectPass(e, "write", "c.go")
+		expectBlocked(e, "edit", "d.go")
+		expectBlocked(e, "write", "d.go")
+		expectPass(e, "edit", "c.go")
+	})
+
+	t.Run("interactive input resets the budget", func(t *testing.T) {
+		e, _ := finished(t)
+		for _, path := range []string{"a.go", "b.go", "c.go"} {
+			expectPass(e, "edit", path)
+		}
+		expectBlocked(e, "edit", "d.go")
+		e.engine.OnInput(e.ctx, engine.InputEvent{Text: "thanks", Source: engine.SourceInteractive})
+		expectPass(e, "edit", "d.go")
+	})
+
+	t.Run("extension input keeps the budget", func(t *testing.T) {
+		e, _ := finished(t)
+		for _, path := range []string{"a.go", "b.go", "c.go"} {
+			expectPass(e, "edit", path)
+		}
+		e.engine.OnInput(e.ctx, engine.InputEvent{Text: "thanks", Source: engine.SourceExtension})
+		expectBlocked(e, "edit", "d.go")
+	})
+
+	t.Run("bash is never blocked", func(t *testing.T) {
+		e, _ := finished(t)
+		for range 5 {
+			blk, mutated := e.engine.OnToolCall(e.ctx, engine.ToolCallEvent{ToolName: "bash", Input: map[string]any{"command": "ls"}})
+			if blk != nil || mutated != nil {
+				t.Fatalf("bash = %+v %v, want pass", blk, mutated)
+			}
+		}
+	})
+
+	t.Run("fresh session is not capped", func(t *testing.T) {
+		e := newEnv(t)
+		for _, path := range []string{"a.go", "b.go", "c.go", "d.go", "e.go"} {
+			expectPass(e, "edit", path)
+		}
+	})
+
+	t.Run("stopped run is not capped", func(t *testing.T) {
+		e := newEnv(t)
+		e.startResearch(startPrompt)
+		_, err := e.execute("mwp_control", `{"action":"stop"}`)
+		must(t, err)
+		for _, path := range []string{"a.go", "b.go", "c.go", "d.go", "e.go"} {
+			expectPass(e, "edit", path)
+		}
+	})
+
+	t.Run("escalated run is not capped", func(t *testing.T) {
+		e, id := finished(t)
+		st := e.readState(id)
+		st.Escalated = true
+		must(t, e.store.SaveState(id, st))
+		for _, path := range []string{"a.go", "b.go", "c.go", "d.go", "e.go"} {
+			expectPass(e, "edit", path)
+		}
+	})
+}
+
 func TestGuardrails_MWPHandoffRecoverAndEscalate(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)

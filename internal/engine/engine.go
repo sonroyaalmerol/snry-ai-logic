@@ -101,6 +101,7 @@ type Engine struct {
 	nudges       map[string]int
 	baseTools    []string
 	failure      *modelFailure
+	adhoc        map[string]struct{}
 }
 
 func New(host ports.Host, runner worker.Runner, doer availability.Doer, cfg Config) *Engine {
