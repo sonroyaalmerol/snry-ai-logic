@@ -152,7 +152,7 @@ func request(host ports.Host, model ports.ModelRef, ev CompactionEvent) ports.Co
 		Model:          model,
 		SystemPrompt:   SystemPrompt,
 		Messages:       []ports.Message{{Role: CompactionRoleUser, Content: UserContent(ev.CustomInstructions, ev.PreviousSummary, ev.Transcript), Timestamp: host.Env().Now().UnixMilli()}},
-		MaxTokens:      CompactionMaxTokens,
+		MaxTokens:      ports.CapMaxTokens(host.Models(), model, CompactionMaxTokens),
 		Reasoning:      CompactionReasoning,
 		CacheRetention: CompactionCacheRetention,
 		SessionID:      host.Env().NewID(),

@@ -113,15 +113,16 @@ func (c *Classifier) Distribution(ctx context.Context, models ports.Models, cfg 
 	if cfg.ClassifyMode() {
 		return c.classifyDistribution(ctx, models, cfg, prior, key, provider, id, stage, prompt)
 	}
+	ref := ports.ModelRef{Provider: provider, ID: id}
 	res, err := models.Complete(ctx, ports.CompleteRequest{
-		Model:        ports.ModelRef{Provider: provider, ID: id},
+		Model:        ref,
 		SystemPrompt: SystemPrompt(cfg),
 		Messages: []ports.Message{{
 			Role:      "user",
 			Content:   "stage: " + stage + "\n\n" + TruncatePrompt(prompt, cfg.MaxClassifyChars),
 			Timestamp: time.Now().UnixMilli(),
 		}},
-		MaxTokens:      deciderMaxTokens,
+		MaxTokens:      ports.CapMaxTokens(models, ref, deciderMaxTokens),
 		CacheRetention: deciderRetention,
 	})
 	if err != nil {

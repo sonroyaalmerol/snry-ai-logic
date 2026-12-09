@@ -365,8 +365,8 @@ func TestOrderRanksCandidatesWithCostsAndQuota(t *testing.T) {
 	if !slices.Equal(quotaCalls, []string{"antigravity/gemini-4-carbon-medium", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"}) {
 		t.Errorf("quota calls = %q, want only quota providers and no duplicates", quotaCalls)
 	}
-	if !slices.Equal(infoCalls, []string{"antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"}) {
-		t.Errorf("info calls = %q", infoCalls)
+	if !slices.Equal(infoCalls, []string{"zai/glm-5.3-flash", "antigravity/gemini-4-carbon-medium", "zai/glm-5.4", "ollama-cloud/kimi-k2.7-code", "opencode-go/deepseek-v4.1-flash"}) {
+		t.Errorf("info calls = %q, want the decider lookup for the max-token clamp then one per candidate", infoCalls)
 	}
 	if req := models.calls[0]; req.Model != (ports.ModelRef{Provider: "zai", ID: "glm-5.3-flash"}) || !strings.HasPrefix(req.Messages[0].Content, "stage: plan\n\n") {
 		t.Errorf("classifier request = %+v", req)

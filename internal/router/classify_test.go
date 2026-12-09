@@ -261,6 +261,30 @@ func TestClassifierRequestLimits(t *testing.T) {
 	}
 }
 
+func TestClassifierClampsMaxTokensToTheDeciderLimit(t *testing.T) {
+	cfg := testRouter()
+	for _, tc := range []struct {
+		name string
+		info func(provider, id string) (ports.ModelInfo, bool)
+		want int
+	}{
+		{"no info", nil, 40},
+		{"smaller limit", func(string, string) (ports.ModelInfo, bool) { return ports.ModelInfo{MaxTokens: 8}, true }, 8},
+		{"larger limit", func(string, string) (ports.ModelInfo, bool) { return ports.ModelInfo{MaxTokens: 100000}, true }, 40},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			models := newScripted(`{"c":"coding","p":1}`)
+			models.InfoFn = tc.info
+			if _, source := NewClassifier().Distribution(context.Background(), models, cfg, "plan", "Explain the parser", true); source != SourceClassifier {
+				t.Fatalf("source = %q", source)
+			}
+			if got := models.calls[0].MaxTokens; got != tc.want {
+				t.Fatalf("maxTokens = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestClassifierBlendsWithTheStagePrior(t *testing.T) {
 	cfg := testRouter()
 	ctx := context.Background()

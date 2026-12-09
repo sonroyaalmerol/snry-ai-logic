@@ -361,6 +361,33 @@ func TestBeforeCompactRequestAndSummary(t *testing.T) {
 	}
 }
 
+func TestBeforeCompactClampsMaxTokensToModelLimit(t *testing.T) {
+	e := newCompactEnv(t)
+	e.setPrimary(alternateID)
+	e.response = ports.CompleteResponse{StopReason: "stop", Content: []ports.ContentBlock{{Type: "text", Text: "Summary"}}}
+	for _, tc := range []struct {
+		name string
+		info func(provider, id string) (ports.ModelInfo, bool)
+		want int
+	}{
+		{"no info", nil, engine.CompactionMaxTokens},
+		{"smaller limit", func(string, string) (ports.ModelInfo, bool) { return ports.ModelInfo{MaxTokens: 1000}, true }, 1000},
+		{"larger limit", func(string, string) (ports.ModelInfo, bool) { return ports.ModelInfo{MaxTokens: 100000}, true }, engine.CompactionMaxTokens},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e.fake.InfoFn = tc.info
+			res := e.run(context.Background(), manual())
+			if res.Cancel || res.Summary != "Summary" {
+				t.Fatalf("result = %+v", res)
+			}
+			req := e.sent[len(e.sent)-1]
+			if req.Model != (ports.ModelRef{Provider: "zai", ID: dedicatedID}) || req.MaxTokens != tc.want {
+				t.Fatalf("request = %+v, want maxTokens %d", req, tc.want)
+			}
+		})
+	}
+}
+
 func TestBeforeCompactDefaultFocusAndPaths(t *testing.T) {
 	e := newCompactEnv(t)
 	e.setPrimary(alternateID)

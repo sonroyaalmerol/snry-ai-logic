@@ -133,15 +133,16 @@ func (c *Classifier) Verdict(ctx context.Context, models ports.Models, cfg model
 		c.storeVerdict(key, v)
 		return v, SourceClassifier, nil
 	}
+	ref := ports.ModelRef{Provider: provider, ID: id}
 	res, err := models.Complete(ctx, ports.CompleteRequest{
-		Model:        ports.ModelRef{Provider: provider, ID: id},
+		Model:        ref,
 		SystemPrompt: VerdictSystemPrompt,
 		Messages: []ports.Message{{
 			Role:      "user",
 			Content:   TruncatePrompt(prompt, cfg.MaxClassifyChars),
 			Timestamp: time.Now().UnixMilli(),
 		}},
-		MaxTokens:      verdictMaxTokens,
+		MaxTokens:      ports.CapMaxTokens(models, ref, verdictMaxTokens),
 		CacheRetention: deciderRetention,
 	})
 	if err != nil {

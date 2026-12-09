@@ -91,6 +91,30 @@ func TestVerdictRequestsAJudgementOfThePromptAlone(t *testing.T) {
 	}
 }
 
+func TestVerdictClampsMaxTokensToTheDeciderLimit(t *testing.T) {
+	cfg := testRouter()
+	for _, tc := range []struct {
+		name string
+		info func(provider, id string) (ports.ModelInfo, bool)
+		want int
+	}{
+		{"no info", nil, 30},
+		{"smaller limit", func(string, string) (ports.ModelInfo, bool) { return ports.ModelInfo{MaxTokens: 8}, true }, 8},
+		{"larger limit", func(string, string) (ports.ModelInfo, bool) { return ports.ModelInfo{MaxTokens: 100000}, true }, 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			models := newScripted(`{"f":0.1,"s":"e","sp":0.9}`)
+			models.InfoFn = tc.info
+			if _, source, err := NewClassifier().Verdict(context.Background(), models, cfg, "Change the retry delay.", true); err != nil || source != SourceClassifier {
+				t.Fatalf("verdict = %q %v", source, err)
+			}
+			if got := models.calls[0].MaxTokens; got != tc.want {
+				t.Fatalf("maxTokens = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestVerdictCachesAcrossStagesAndWhitespace(t *testing.T) {
 	cfg := testRouter()
 	models := newScripted(`{"f":0.2,"s":"r","sp":0.8}`)
