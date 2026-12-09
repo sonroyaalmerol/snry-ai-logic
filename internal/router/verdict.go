@@ -29,26 +29,26 @@ const (
 const VerdictSystemPrompt = `You route one message from a user to a coding agent that works in stages. Judge the message alone, without history.
 Reply JSON only: {"f":<0-1>,"s":"r|d|p|e|n","sp":<0-1>}
 f: probability that ` + verdictFollowupDefinition + `.
-s: the stage a new request belongs to: r research (facts are missing: audits, investigations, research), d design (pick an approach or compare options), p plan (approach decided, steps missing), e execute (a concrete change or fix to make now), n none (question, chat, approval, small edit).
+s: pick n unless the message asks for substantial multi-step engineering work across a codebase. research (substantial work where facts are missing: audits, investigations, research) = r, design (substantial work: pick an approach or compare options) = d, plan (substantial work: approach decided, steps missing) = p, execute (substantial work: a multi-step change or fix to make now) = e, none (question, chat, approval, push, commit, deploy, config change or small one-step edit) = n.
 sp: confidence in s.`
 
-const verdictFollowupDefinition = "the message continues the ongoing work (a reply, approval, answer, retry, status note, or small steer such as which model to use) rather than being a new request"
+const verdictFollowupDefinition = "the message continues the ongoing work (a reply, approval, answer, retry, status note, or small steer) rather than being a new request"
 
 const (
 	verdictFollowupQuestion     = "followup"
 	verdictStageQuestion        = "stage"
-	verdictFollowupInstructions = "Judge the message alone, without history. Is it true that " + verdictFollowupDefinition + "? Approvals (yes, go ahead, push, commit, ship it), retries (continue, try it again), status notes (done, installed ffmpeg, i just reloaded), model or config steers (force use z.ai, use antigravity this time) and questions about the current work continue it. A message that asks for a substantial change, audit, refactor, research or fix (often starting with \"i want you to\", \"i need you to\", \"let's\" or \"make sure\") is a new request."
-	verdictStageInstructions    = "Judge the message alone, without history. The stage the message belongs to as a new request: Audits for bugs, leaks or races and open investigations are research; requests for options or the best way to do something are design; a decided approach that needs steps is plan; fixing or resolving named risks, issues or errors, or any concrete change, is execute; questions, chat, approvals and small config edits are none."
+	verdictFollowupInstructions = "Judge the message alone, without history. Is it true that " + verdictFollowupDefinition + "? Approvals and git actions (yes, go ahead, push, commit, ship it, ok fix it), retries (continue, try it again), status notes (done, installed ffmpeg, i just reloaded), steers (force use z.ai, use antigravity this time, deploy it, update my config) and questions continue it. A message that asks for a substantial multi-step change, audit, refactor, research or new feature is a new request."
+	verdictStageInstructions    = "Judge the message alone, without history. Pick none unless the message asks for substantial multi-step engineering work across a codebase. none: any question (even one about bugs, leaks, refactoring or the best option), chat, approval, git push or commit, deploy, config or model change, typo, or a one-step command. research: an audit for bugs, leaks or races, or an open investigation or research task. design: choose the best approach among options for a new capability. plan: the approach is decided and the work needs steps. execute: resolve named risks, issues or errors, or build, refactor, remove or migrate a substantial feature."
 	verdictFollowupTrue         = "It continues the ongoing work"
 	verdictFollowupFalse        = "It is a new request"
 )
 
 var verdictCriteria = map[string]string{
-	"research": "facts are missing: audits, investigations, research",
-	"design":   "pick an approach or compare options",
-	"plan":     "approach decided, steps missing",
-	"execute":  "a concrete change or fix to make now",
-	"none":     "question, chat, approval, small edit",
+	"research": "substantial work where facts are missing: audits, investigations, research",
+	"design":   "substantial work: pick an approach or compare options",
+	"plan":     "substantial work: approach decided, steps missing",
+	"execute":  "substantial work: a multi-step change or fix to make now",
+	"none":     "question, chat, approval, push, commit, deploy, config change or small one-step edit",
 }
 
 var (
@@ -72,9 +72,10 @@ var verdictAliases = map[string]string{
 }
 
 type Verdict struct {
-	F  float64
-	S  string
-	SP float64
+	F    float64
+	S    string
+	SP   float64
+	Work float64
 }
 
 type ActionKind string
@@ -103,7 +104,7 @@ func DecideStage(th modelconfig.Thresholds, v Verdict, live bool, cur int) Actio
 		return Action{Kind: ActionJump, Stage: stage}
 	}
 	if known {
-		if v.SP < th.Start {
+		if v.Work < th.Start {
 			return Action{}
 		}
 		return Action{Kind: ActionStart, Stage: stage}
@@ -192,6 +193,12 @@ func parseVerdict(res ports.CompleteResponse) (Verdict, error) {
 	} else {
 		v.S = parsed.S
 	}
+	switch v.S {
+	case codeResearch, codeDesign, codePlan, codeExecute:
+		v.Work = v.SP
+	case codeNone:
+		v.Work = clamp01(1 - v.SP)
+	}
 	return v, nil
 }
 
@@ -235,6 +242,12 @@ func parseClassifiedVerdict(res ports.ClassifyResult) (Verdict, error) {
 		v.S = alias
 	} else {
 		v.S = stage.Choice
+	}
+	v.Work = v.SP
+	if v.S == codeNone {
+		v.Work = clamp01(1 - v.SP)
+	} else if pNone, ok := stage.Probabilities["none"]; ok && !math.IsNaN(pNone) {
+		v.Work = clamp01(1 - pNone)
 	}
 	return v, nil
 }

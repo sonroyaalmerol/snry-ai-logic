@@ -26,15 +26,17 @@ func TestDecideStageFollowsThePolicyTable(t *testing.T) {
 		{"follow-up wins", th, Verdict{F: 0.4, S: "e", SP: 1}, true, plan, Action{}},
 		{"follow-up below the floor", th, Verdict{F: 0.39, S: "e", SP: 1}, true, plan, Action{Kind: ActionJump, Stage: workflow.StageExecute}},
 		{"live jump to execute", th, Verdict{F: 0.1, S: "e", SP: 0.9}, true, plan, Action{Kind: ActionJump, Stage: workflow.StageExecute}},
-		{"live jump below the stage threshold", th, Verdict{F: 0.1, S: "e", SP: 0.8}, true, plan, Action{}},
+		{"live jump below the stage threshold despite enough work", th, Verdict{F: 0.1, S: "e", SP: 0.8, Work: 0.95}, true, plan, Action{}},
 		{"live jump back to research", th, Verdict{F: 0.1, S: "r", SP: 0.85}, true, plan, Action{Kind: ActionJump, Stage: workflow.StageResearch}},
 		{"live jump to the current stage", th, Verdict{F: 0.1, S: "p", SP: 0.99}, true, plan, Action{}},
 		{"stage switch disabled", modelconfig.Thresholds{Followup: th.Followup, Stage: th.Stage, Start: th.Start, Veto: th.Veto, StageSwitch: false, TimeoutMs: th.TimeoutMs}, Verdict{F: 0.1, S: "e", SP: 0.99}, true, plan, Action{}},
 		{"none inside a workflow", th, Verdict{F: 0.1, S: "n", SP: 0.99}, true, plan, Action{}},
 		{"unknown stage", th, Verdict{F: 0.1, S: "x", SP: 0.99}, false, -1, Action{}},
-		{"start at research", th, Verdict{F: 0.1, S: "r", SP: 0.75}, false, -1, Action{Kind: ActionStart, Stage: workflow.StageResearch}},
-		{"start at plan", th, Verdict{F: 0.1, S: "p", SP: 0.7}, false, -1, Action{Kind: ActionStart, Stage: workflow.StagePlan}},
-		{"start below the threshold", th, Verdict{F: 0.1, S: "d", SP: 0.69}, false, -1, Action{}},
+		{"start at research", th, Verdict{F: 0.1, S: "r", SP: 0.75, Work: 0.75}, false, -1, Action{Kind: ActionStart, Stage: workflow.StageResearch}},
+		{"start at plan", th, Verdict{F: 0.1, S: "p", SP: 0.7, Work: 0.7}, false, -1, Action{Kind: ActionStart, Stage: workflow.StagePlan}},
+		{"start via work above the threshold", th, Verdict{F: 0.1, S: "r", SP: 0.5, Work: 0.75}, false, -1, Action{Kind: ActionStart, Stage: workflow.StageResearch}},
+		{"start below the threshold", th, Verdict{F: 0.1, S: "d", SP: 0.69, Work: 0.69}, false, -1, Action{}},
+		{"work below the threshold", th, Verdict{F: 0.1, S: "p", SP: 0.9, Work: 0.6}, false, -1, Action{}},
 		{"veto", th, Verdict{F: 0.1, S: "n", SP: 0.9}, false, -1, Action{Kind: ActionVeto}},
 		{"veto below the threshold", th, Verdict{F: 0.1, S: "n", SP: 0.79}, false, -1, Action{}},
 		{"missing confidence never acts", th, Verdict{F: 0.1, S: "e"}, true, plan, Action{}},
@@ -59,7 +61,7 @@ func TestVerdictRequestsAJudgementOfThePromptAlone(t *testing.T) {
 	prompt := "Change the retry delay to 45 seconds and update the scheduler tests."
 
 	v, source, err := classifier.Verdict(context.Background(), models, cfg, prompt, true)
-	if err != nil || source != SourceClassifier || v != (Verdict{F: 0.1, S: "e", SP: 0.9}) {
+	if err != nil || source != SourceClassifier || v != (Verdict{F: 0.1, S: "e", SP: 0.9, Work: 0.9}) {
 		t.Fatalf("verdict = %+v %q %v", v, source, err)
 	}
 	if len(models.calls) != 1 {
@@ -165,7 +167,7 @@ func TestVerdictCacheIsNamespacedByDeciderAndMode(t *testing.T) {
 	if _, source, err := classifier.Verdict(ctx, decisioner, classify, prompt, true); err != nil || source != SourceClassifier || len(decisioner.calls) != 1 {
 		t.Fatalf("classify mode must not reuse a complete-mode verdict: %q %v after %d calls", source, err, len(decisioner.calls))
 	}
-	if v, source, err := classifier.Verdict(ctx, decisioner, classify, "  Change\tthe\n\nretry delay to 45 seconds and update the scheduler tests.  ", true); err != nil || source != SourceCache || v != (Verdict{F: 0.3, S: "e", SP: 0.9}) {
+	if v, source, err := classifier.Verdict(ctx, decisioner, classify, "  Change\tthe\n\nretry delay to 45 seconds and update the scheduler tests.  ", true); err != nil || source != SourceCache || v != (Verdict{F: 0.3, S: "e", SP: 0.9, Work: 0.9}) {
 		t.Fatalf("the same decider and mode must hit the cache: %+v %q %v", v, source, err)
 	}
 	if len(classifier.verdicts) != 3 {
@@ -179,11 +181,11 @@ func TestVerdictParsesLenientlyAndClamps(t *testing.T) {
 		reply string
 		want  Verdict
 	}{
-		"missing f":       {`{"s":"n","sp":0.7}`, Verdict{F: 1, S: "n", SP: 0.7}},
+		"missing f":       {`{"s":"n","sp":0.75}`, Verdict{F: 1, S: "n", SP: 0.75, Work: 0.25}},
 		"missing sp":      {`{"f":0.1,"s":"e"}`, Verdict{F: 0.1, S: "e", SP: 0}},
-		"full stage name": {`{"f":0.1,"s":"execute","sp":0.9}`, Verdict{F: 0.1, S: "e", SP: 0.9}},
-		"clamped":         {`{"f":-0.5,"s":"research","sp":1.7}`, Verdict{F: 0, S: "r", SP: 1}},
-		"prose":           {"Sure: {\"f\":0.3,\"s\":\"d\",\"sp\":0.6} done", Verdict{F: 0.3, S: "d", SP: 0.6}},
+		"full stage name": {`{"f":0.1,"s":"execute","sp":0.9}`, Verdict{F: 0.1, S: "e", SP: 0.9, Work: 0.9}},
+		"clamped":         {`{"f":-0.5,"s":"research","sp":1.7}`, Verdict{F: 0, S: "r", SP: 1, Work: 1}},
+		"prose":           {"Sure: {\"f\":0.3,\"s\":\"d\",\"sp\":0.6} done", Verdict{F: 0.3, S: "d", SP: 0.6, Work: 0.6}},
 		"unknown stage":   {`{"f":0.1,"s":"x","sp":0.9}`, Verdict{F: 0.1, S: "x", SP: 0.9}},
 		"no stage":        {`{"f":0.1}`, Verdict{F: 0.1, S: "", SP: 0}},
 	}

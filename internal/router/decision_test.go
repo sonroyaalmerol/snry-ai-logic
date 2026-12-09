@@ -202,7 +202,7 @@ func TestVerdictInClassifyMode(t *testing.T) {
 	prompt := "Change the retry delay to 45 seconds and update the scheduler tests."
 
 	v, source, err := classifier.Verdict(context.Background(), models, cfg, prompt, true)
-	if err != nil || source != SourceClassifier || v != (Verdict{F: 0.1, S: "e", SP: 0.9}) {
+	if err != nil || source != SourceClassifier || v != (Verdict{F: 0.1, S: "e", SP: 0.9, Work: 0.9}) {
 		t.Fatalf("verdict = %+v %q %v", v, source, err)
 	}
 	if len(models.calls) != 1 {
@@ -231,14 +231,15 @@ func TestVerdictInClassifyMode(t *testing.T) {
 		answer ports.ClassifierAnswer
 		want   Verdict
 	}{
-		"confidence without probabilities":      {choice("research", nil, 0.75), Verdict{S: "r", SP: 0.75}},
-		"probabilities win over confidence":     {choice("design", map[string]float64{"design": 0.5}, 0.99), Verdict{S: "d", SP: 0.5}},
-		"none":                                  {choice("none", map[string]float64{"none": 0.95}, 0.9), Verdict{S: "n", SP: 0.95}},
-		"uppercase label":                       {choice("Execute", map[string]float64{"execute": 0.9}, 0.9), Verdict{S: "e", SP: 0.9}},
-		"padded label":                          {choice(" plan ", map[string]float64{"plan": 0.9}, 0.9), Verdict{S: "p", SP: 0.9}},
-		"unknown label is kept":                 {choice("x", map[string]float64{"x": 0.9}, 0.9), Verdict{S: "x", SP: 0.9}},
-		"choice missing from the probabilities": {choice("plan", map[string]float64{"execute": 0.9}, 0.6), Verdict{S: "p", SP: 0.6}},
-		"clamped":                               {choice("plan", map[string]float64{"plan": 1.7}, -1), Verdict{S: "p", SP: 1}},
+		"confidence without probabilities":      {choice("research", nil, 0.75), Verdict{S: "r", SP: 0.75, Work: 0.75}},
+		"probabilities win over confidence":     {choice("design", map[string]float64{"design": 0.5}, 0.99), Verdict{S: "d", SP: 0.5, Work: 0.5}},
+		"work subtracts none":                   {choice("execute", map[string]float64{"execute": 0.4, "none": 0.25}, 0.4), Verdict{S: "e", SP: 0.4, Work: 0.75}},
+		"none":                                  {choice("none", map[string]float64{"none": 0.75}, 0.9), Verdict{S: "n", SP: 0.75, Work: 0.25}},
+		"uppercase label":                       {choice("Execute", map[string]float64{"execute": 0.9}, 0.9), Verdict{S: "e", SP: 0.9, Work: 0.9}},
+		"padded label":                          {choice(" plan ", map[string]float64{"plan": 0.9}, 0.9), Verdict{S: "p", SP: 0.9, Work: 0.9}},
+		"unknown label is kept":                 {choice("x", map[string]float64{"x": 0.9}, 0.9), Verdict{S: "x", SP: 0.9, Work: 0.9}},
+		"choice missing from the probabilities": {choice("plan", map[string]float64{"execute": 0.9}, 0.6), Verdict{S: "p", SP: 0.6, Work: 0.6}},
+		"clamped":                               {choice("plan", map[string]float64{"plan": 1.7}, -1), Verdict{S: "p", SP: 1, Work: 1}},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
