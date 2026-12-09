@@ -723,6 +723,85 @@ func TestImplementWorkerPersistentOverloadListsFailures(t *testing.T) {
 	}
 }
 
+func TestImplementWorkerQuotaErrorSkipsProviderWithoutRetry(t *testing.T) {
+	e := newEnv(t)
+	prepareImplementRun(e, "run-quo001")
+	zeroImplementerBackoff(t)
+	cfg := testPrefs()
+	cfg.Implementers = []string{"zai/glm-5.4", "zai/glm-5.3-flash"}
+	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
+	var models []string
+	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
+		if call.Name == "pi" {
+			models = append(models, call.Args[slices.Index(call.Args, "--model")+1])
+			return worker.Result{Code: 1, Stderr: "429 rate limit exceeded: server capacity overloaded"}, nil
+		}
+		if call.Name == "git" {
+			return workertest.OK(""), nil
+		}
+		return e.exec(call)
+	}
+	result, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "quota", RunID: "run-quo001"}, nil)
+	must(t, err)
+	if !result.IsError || !slices.Equal(models, []string{"zai/glm-5.4"}) {
+		t.Fatalf("result = %+v, models = %q", result, models)
+	}
+	if skipped := worker.SkipSet(e.impl); len(skipped) != 1 || !skipped["zai"] {
+		t.Fatalf("skipped providers = %v, want only zai", skipped)
+	}
+	if skipped := worker.ModelSkipSet(e.impl); len(skipped) != 0 {
+		t.Fatalf("skipped models = %v, want none", skipped)
+	}
+	if !strings.HasPrefix(result.Text, "zai/glm-5.4 did not finish: 429 rate limit exceeded: server capacity overloaded"+worker.ProviderSkippedNote+" Activity log: ") {
+		t.Fatalf("text = %q", result.Text)
+	}
+	logs, err := filepath.Glob(filepath.Join(e.agentDir, "workflows", "mwp", "runs", "run-quo001", "04_execute", "output", "implement-*.log"))
+	must(t, err)
+	for _, log := range logs {
+		feed, err := os.ReadFile(log)
+		must(t, err)
+		if strings.Contains(string(feed), "is overloaded; retrying") {
+			t.Fatalf("quota failure must not log overload retries: %q", feed)
+		}
+	}
+}
+
+func TestImplementWorkerOverloadRetriesThenFallsBack(t *testing.T) {
+	e := newEnv(t)
+	prepareImplementRun(e, "run-ovr002")
+	zeroImplementerBackoff(t)
+	cfg := testPrefs()
+	cfg.Implementers = []string{"zai/glm-5.4", "zai/glm-5.3-flash"}
+	e.impl = worker.NewImplementWorker(e.deps(cfg, nil, nil))
+	var models []string
+	e.runner.Handler = func(call workertest.Call) (worker.Result, error) {
+		if call.Name == "pi" {
+			model := call.Args[slices.Index(call.Args, "--model")+1]
+			models = append(models, model)
+			if model == "zai/glm-5.4" {
+				return worker.Result{Code: 1, Stderr: "503 service unavailable"}, nil
+			}
+			return workertest.OK(`{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Fallback done."}]}}`), nil
+		}
+		if call.Name == "git" {
+			return workertest.OK(""), nil
+		}
+		return e.exec(call)
+	}
+	result, err := e.impl.Execute(context.Background(), worker.ImplementParams{Prompt: "overload", RunID: "run-ovr002"}, nil)
+	must(t, err)
+	want := []string{"zai/glm-5.4", "zai/glm-5.4", "zai/glm-5.4", "zai/glm-5.3-flash"}
+	if result.IsError || result.Details["model"] != "zai/glm-5.3-flash" || !slices.Equal(models, want) {
+		t.Fatalf("result = %+v, models = %q", result, models)
+	}
+	if skipped := worker.ModelSkipSet(e.impl); len(skipped) != 1 || !skipped["zai/glm-5.4"] {
+		t.Fatalf("skipped models = %v, want only zai/glm-5.4", skipped)
+	}
+	if skipped := worker.SkipSet(e.impl); len(skipped) != 0 {
+		t.Fatalf("skipped providers = %v, want none", skipped)
+	}
+}
+
 func TestWorkerInventoryExcludesProviders(t *testing.T) {
 	e := newEnv(t)
 	keys := append(slices.Clone(testPiInventory()), "cloudflare-workers-ai/@cf/cloudflare/clef-flash")

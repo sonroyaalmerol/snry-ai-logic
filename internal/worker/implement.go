@@ -59,7 +59,7 @@ func RunImplementer(ctx context.Context, runner Runner, cfg Config, agentDir, mo
 func runImplementerWithRetries(ctx context.Context, runner Runner, cfg Config, agentDir, model, prompt, cwd string, feed *Feed) (ImplementResult, error) {
 	result, err := RunImplementer(ctx, runner, cfg, agentDir, model, prompt, cwd, feed)
 	for retry := 0; retry < 2; retry++ {
-		if err != nil || result.OK || result.Killed || result.Edits != 0 || ctx.Err() != nil || !implementerOverloadRe.MatchString(result.Error) {
+		if err != nil || result.OK || result.Killed || result.Edits != 0 || ctx.Err() != nil || implementerQuotaRe.MatchString(result.Error) || !implementerOverloadRe.MatchString(result.Error) {
 			break
 		}
 		var delay time.Duration
@@ -401,7 +401,7 @@ func (w *ImplementWorker) Execute(ctx context.Context, params ImplementParams, o
 			break
 		}
 		failures = append(failures, implementerFailure{model: model, err: result.Error})
-		if ctx.Err() == nil && !result.Killed && result.Edits == 0 && (implementerRejectRe.MatchString(result.Error) || implementerOverloadRe.MatchString(result.Error)) {
+		if ctx.Err() == nil && !result.Killed && result.Edits == 0 && !implementerQuotaRe.MatchString(result.Error) && (implementerRejectRe.MatchString(result.Error) || implementerOverloadRe.MatchString(result.Error)) {
 			w.skipModel(model)
 			choice, err = pickModel()
 			if err != nil {
