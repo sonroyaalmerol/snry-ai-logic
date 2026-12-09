@@ -21,6 +21,7 @@ const (
 	SourceCache      = "cache"
 	SourceClassifier = "classifier"
 	SourceFallback   = "fallback"
+	SourceOff        = "off"
 
 	deciderMaxTokens  = 40
 	cacheEntries      = 512
