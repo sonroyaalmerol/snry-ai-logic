@@ -307,6 +307,79 @@ func TestGuardrails_FollowUpAfterCompletedRunStartsNewWorkflow(t *testing.T) {
 	}
 }
 
+func TestGuardrails_ShortFollowUpRouting(t *testing.T) {
+	finished := func(t *testing.T) (*env, string) {
+		t.Helper()
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		e.advanceTo(workflow.StageExecute)
+		e.receipt(id, "implement", e.store.ArtifactPath(id, 3))
+		e.handoff("# Executed", "done")
+		e.nextAuto()
+		if st := e.readState(id); !st.Completed || st.Cancelled || st.Escalated {
+			t.Fatalf("state after finish = %+v", st)
+		}
+		e.fake.SetIdle(true)
+		return e, id
+	}
+
+	t.Run("short follow-up starts a run", func(t *testing.T) {
+		e, id := finished(t)
+		prompt := "resolve all risks"
+		expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}), engine.InputResult{Action: engine.InputHandled, SendAfter: &ports.SendSpec{Text: "/mwp", Opts: ports.SendOpts{ExpandTemplates: true}}})
+		must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
+		runs := e.runIDs()
+		if len(runs) != 2 {
+			t.Fatalf("runs = %v, want a follow-up run", runs)
+		}
+		next := runs[0]
+		if next == id {
+			next = runs[1]
+		}
+		root := e.store.RunDir(next)
+		if got := readFile(t, filepath.Join(root, "task.md")); got != prompt+"\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id) {
+			t.Fatalf("task.md = %q", got)
+		}
+		if got := readFile(t, filepath.Join(root, "prior.md")); got != "# Executed\n" {
+			t.Fatalf("prior.md = %q", got)
+		}
+	})
+
+	t.Run("approval passes through", func(t *testing.T) {
+		e, _ := finished(t)
+		if res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: "go ahead and push", Source: "interactive"}); res != (engine.InputResult{}) {
+			t.Fatalf("an approval must pass through: %+v", res)
+		}
+		if runs := e.runIDs(); len(runs) != 1 {
+			t.Fatalf("runs = %v, want no new run", runs)
+		}
+	})
+
+	t.Run("stopped run passes through", func(t *testing.T) {
+		e := newEnv(t)
+		id := e.startResearch(startPrompt)
+		_, err := e.execute("mwp_control", `{"action":"stop"}`)
+		must(t, err)
+		if res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: "resolve all risks", Source: "interactive"}); res != (engine.InputResult{}) {
+			t.Fatalf("a stopped run must pass a follow-up through: %+v", res)
+		}
+		if runs := e.runIDs(); len(runs) != 1 {
+			t.Fatalf("runs = %v, want only %s", runs, id)
+		}
+	})
+
+	t.Run("fresh session passes through", func(t *testing.T) {
+		e := newEnv(t)
+		e.engine.OnSessionStart(e.ctx)
+		if res := e.engine.OnInput(e.ctx, engine.InputEvent{Text: "resolve all risks", Source: "interactive"}); res != (engine.InputResult{}) {
+			t.Fatalf("without a finished run a short follow-up must pass through: %+v", res)
+		}
+		if runs := e.runIDs(); len(runs) != 0 {
+			t.Fatalf("runs = %v, want none", runs)
+		}
+	})
+}
+
 func TestGuardrails_MWPHandoffRecoverAndEscalate(t *testing.T) {
 	e := newEnv(t)
 	id := e.startResearch(startPrompt)

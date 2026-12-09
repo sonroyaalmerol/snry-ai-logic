@@ -156,7 +156,7 @@ func (e *Engine) onInputSessions(ctx context.Context, ev InputEvent) InputResult
 	if e.closedMarkerBlocksRouting() {
 		return InputResult{}
 	}
-	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !sess.IsIdle() || len(ev.Text) > workflow.HandoffBytes || !workflow.ShouldStartWorkflowWith(ev.Text, e.currentPreset().IntentVerbs) {
+	if ev.Source == SourceExtension || ev.HasImages || e.hasQueued() || !sess.IsIdle() || len(ev.Text) > workflow.HandoffBytes || !e.wantsWorkflow(ev.Text) {
 		return InputResult{}
 	}
 	if !e.inGit(ctx, sess.Cwd()) {
@@ -326,6 +326,26 @@ func (e *Engine) closedMarkerBlocksRouting() bool {
 		return true
 	}
 	return saved.Cancelled || saved.Escalated || !saved.Completed
+}
+
+func (e *Engine) afterCompletedRun() bool {
+	marker, ok := workflow.StageMarker(e.host.Session())
+	if !ok {
+		return false
+	}
+	if _, live := e.liveMarker(); live {
+		return false
+	}
+	saved, err := e.store.ReadState(marker.ID)
+	if err != nil {
+		return false
+	}
+	return saved.Completed && !saved.Cancelled && !saved.Escalated
+}
+
+func (e *Engine) wantsWorkflow(text string) bool {
+	verbs := e.currentPreset().IntentVerbs
+	return workflow.ShouldStartWorkflowWith(text, verbs) || (e.afterCompletedRun() && workflow.ShouldStartFollowUpWith(text, verbs))
 }
 
 func (e *Engine) priorContext() *workflow.PriorRef {

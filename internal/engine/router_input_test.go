@@ -405,6 +405,118 @@ func TestRouter_RoutesAfterCompletedRun(t *testing.T) {
 	}
 }
 
+func TestRouter_ShortFollowUpsAfterFinishedRuns(t *testing.T) {
+	finished := func(t *testing.T) (*env, *decider, string) {
+		t.Helper()
+		e := newEnv(t)
+		d := e.routed(nil, verdictReply(`{"f":0.95,"s":"r","sp":0.9}`))
+		id := e.startResearch(startPrompt)
+		e.advanceTo(workflow.StageExecute)
+		e.receipt(id, "implement", e.store.ArtifactPath(id, 3))
+		e.handoff("# Executed", "done")
+		e.nextAuto()
+		if st := e.readState(id); !st.Completed || st.Cancelled || st.Escalated {
+			t.Fatalf("state after finish = %+v", st)
+		}
+		e.fake.SetIdle(true)
+		return e, d, id
+	}
+
+	t.Run("short follow-up starts a run", func(t *testing.T) {
+		e, d, id := finished(t)
+		prompt := "resolve all risks"
+		expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}), engine.InputResult{Action: engine.InputHandled, SendAfter: &ports.SendSpec{Text: "/mwp", Opts: ports.SendOpts{ExpandTemplates: true}}})
+		if d.calls != 1 || d.requests[0].Messages[0].Content != prompt {
+			t.Fatalf("decider calls = %d, requests = %+v", d.calls, d.requests)
+		}
+		must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
+		runs := e.runIDs()
+		if len(runs) != 2 {
+			t.Fatalf("runs = %v, want a follow-up run", runs)
+		}
+		next := runs[0]
+		if next == id {
+			next = runs[1]
+		}
+		root := e.store.RunDir(next)
+		if got := readFile(t, filepath.Join(root, "task.md")); got != prompt+"\n"+fmt.Sprintf(workflow.FollowUpNoteFmt, id) {
+			t.Fatalf("task.md = %q", got)
+		}
+		if got := readFile(t, filepath.Join(root, "prior.md")); got != "# Executed\n" {
+			t.Fatalf("prior.md = %q", got)
+		}
+	})
+
+	t.Run("veto cannot suppress a short follow-up", func(t *testing.T) {
+		e := newEnv(t)
+		d := e.routed(nil, verdictReply(`{"f":0.1,"s":"n","sp":0.9}`))
+		id := e.startResearch(startPrompt)
+		e.advanceTo(workflow.StageExecute)
+		e.receipt(id, "implement", e.store.ArtifactPath(id, 3))
+		e.handoff("# Executed", "done")
+		e.nextAuto()
+		e.fake.SetIdle(true)
+
+		prompt := "yes go ahead and resolve the remaining issues"
+		expectInput(t, e.engine.OnInput(e.ctx, engine.InputEvent{Text: prompt, Source: "interactive"}), engine.InputResult{Action: engine.InputHandled, SendAfter: &ports.SendSpec{Text: "/mwp", Opts: ports.SendOpts{ExpandTemplates: true}}})
+		if d.calls != 1 {
+			t.Fatalf("decider calls = %d, want 1", d.calls)
+		}
+		must(t, e.engine.RunCommand(e.ctx, "mwp", ""))
+		if runs := e.runIDs(); len(runs) != 2 {
+			t.Fatalf("runs = %v, want a follow-up run", runs)
+		}
+	})
+
+	t.Run("approval passes through", func(t *testing.T) {
+		e, d, _ := finished(t)
+		prompt := "go ahead and push"
+		e.passthrough(engine.InputEvent{Text: prompt, Source: "interactive"})
+		if d.calls != 1 || d.requests[0].Messages[0].Content != prompt {
+			t.Fatalf("decider calls = %d, requests = %+v", d.calls, d.requests)
+		}
+		if runs := e.runIDs(); len(runs) != 1 {
+			t.Fatalf("runs = %v, want no new run", runs)
+		}
+	})
+
+	t.Run("stopped run passes through", func(t *testing.T) {
+		e := newEnv(t)
+		d := e.routed(nil, verdictReply(`{"f":0.95,"s":"r","sp":0.9}`))
+		id := e.startResearch(startPrompt)
+		_, err := e.execute("mwp_control", `{"action":"stop"}`)
+		must(t, err)
+		if st := e.readState(id); !st.Completed || !st.Cancelled {
+			t.Fatalf("state after stop = %+v", st)
+		}
+		e.fake.SetIdle(true)
+		e.passthrough(engine.InputEvent{Text: "resolve all risks", Source: "interactive"})
+		if d.calls != 0 {
+			t.Fatalf("a stopped run must skip the decider: %d calls", d.calls)
+		}
+		if runs := e.runIDs(); len(runs) != 1 {
+			t.Fatalf("runs = %v, want only %s", runs, id)
+		}
+	})
+
+	t.Run("escalated run passes through", func(t *testing.T) {
+		e := newEnv(t)
+		d := e.routed(nil, verdictReply(`{"f":0.95,"s":"r","sp":0.9}`))
+		id := e.startResearch(startPrompt)
+		_, err := e.store.UpdateState(id, func(st *workflow.State) { st.Escalated = true })
+		must(t, err)
+		e.fake.SetSessionID("session-escalated-elsewhere")
+		e.fake.SetIdle(true)
+		e.passthrough(engine.InputEvent{Text: "resolve all risks", Source: "interactive"})
+		if d.calls != 0 {
+			t.Fatalf("an escalated run must skip the decider: %d calls", d.calls)
+		}
+		if runs := e.runIDs(); len(runs) != 1 {
+			t.Fatalf("runs = %v, want only %s", runs, id)
+		}
+	})
+}
+
 func TestRouter_EveryInteractivePromptReachesTheDecider(t *testing.T) {
 	e := newEnv(t)
 	d := e.routed(nil, verdictReply(`{"f":0.95,"s":"n","sp":0.5}`))

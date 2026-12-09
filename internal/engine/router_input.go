@@ -46,6 +46,9 @@ func (e *Engine) onInputRouter(ctx context.Context, ev InputEvent) (InputResult,
 		ui.Notify(ports.LevelInfo, fmt.Sprintf(NotifyRouterStartingFmt, workflow.Stages[action.Stage].Label))
 		return InputResult{Action: InputHandled, SendAfter: dispatchSpec()}, true
 	case router.ActionVeto:
+		if !live && e.afterCompletedRun() && workflow.ShouldStartFollowUpWith(ev.Text, e.currentPreset().IntentVerbs) {
+			return InputResult{}, false
+		}
 		return InputResult{}, true
 	}
 	return InputResult{}, false

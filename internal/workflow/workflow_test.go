@@ -213,6 +213,34 @@ func TestGuardrails_ShouldStartWorkflow(t *testing.T) {
 	}
 }
 
+func TestGuardrails_ShouldStartFollowUp(t *testing.T) {
+	cases := []struct {
+		input string
+		want  bool
+	}{
+		{"resolve all risks", true},
+		{"yes go ahead and resolve the remaining issues", true},
+		{"resolve all issues first ten push", true},
+		{"now i need you to resolve this issue: 403 on /api", true},
+		{"go ahead and push", false},
+		{"ok, fix it", false},
+		{"fix it", false},
+		{"should we resolve all risks?", false},
+		{"what are the remaining risks?", false},
+		{"fix the typo in all docs", false},
+		{"commit", false},
+		{"continue", false},
+	}
+	for _, tc := range cases {
+		if got := ShouldStartFollowUpWith(tc.input, nil); got != tc.want {
+			t.Fatalf("ShouldStartFollowUpWith(%q) = %v, want %v", tc.input, got, tc.want)
+		}
+	}
+	if got := ShouldStartWorkflow("resolve all risks"); got {
+		t.Fatalf("the fresh path must not start on a short three-word follow-up")
+	}
+}
+
 func TestHandoffByteCap(t *testing.T) {
 	if HandoffBytes != 16384 {
 		t.Fatalf("HandoffBytes = %d, want 16384", HandoffBytes)
