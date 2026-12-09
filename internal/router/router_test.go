@@ -161,6 +161,39 @@ func TestOrderUnscored(t *testing.T) {
 	}
 }
 
+func TestOrderUnscoredDemotesWindowMisfit(t *testing.T) {
+	const x, y = "x/deep", "x/wide"
+	deep := func(window int) Candidate {
+		return Candidate{Key: x, Info: ports.ModelInfo{CostIn: 1, ContextWindow: window}, HasInfo: true}
+	}
+	wide := Candidate{Key: y, Info: ports.ModelInfo{CostIn: 2}, HasInfo: true}
+	for _, tc := range []struct {
+		name   string
+		cands  []Candidate
+		est    Estimate
+		want   []string
+		higher string
+	}{
+		{"misfit last", []Candidate{deep(1000), wide}, Estimate{InTokens: 5000}, []string{y, x}, ""},
+		{"fitting keeps utility", []Candidate{deep(0), wide}, Estimate{InTokens: 5000}, []string{x, y}, x},
+		{"no need keeps order", []Candidate{deep(1000), wide}, Estimate{}, []string{x, y}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ranked, _, unknown := rankCapped(testRouter(), Snapshot{}, "plan", map[string]float64{"coding": 1}, tc.cands, tc.est)
+			if tc.higher != "" && byKey(ranked, x).U <= byKey(ranked, y).U {
+				t.Fatalf("expected %s to have the higher utility: %+v", x, ranked)
+			}
+			if !slices.Equal(unknown, tc.want) {
+				t.Fatalf("unknown = %v, want %v", unknown, tc.want)
+			}
+			d := Decision{Ranked: ranked, Unscored: unknown}
+			if got := ApplyOrder([]string{x, y}, d, nil); !slices.Equal(got, tc.want) {
+				t.Fatalf("ApplyOrder = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestOrderDegradesWithoutASnapshot(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

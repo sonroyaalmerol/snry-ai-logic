@@ -157,13 +157,25 @@ func rankCapped(cfg modelconfig.Router, snap Snapshot, stage string, dist map[st
 	}
 
 	byUtility := func(a, b ranking) int { return cmp.Compare(b.scored.U, a.scored.U) }
+	need := max(est.InTokens, 0) + max(est.OutTokens, 0)
+	misfit := func(it ranking) int {
+		if need <= 0 || it.window == 0 || it.window >= need {
+			return 0
+		}
+		return 1
+	}
 	var unscored []ranking
 	for _, it := range items {
 		if !it.scored.Known {
 			unscored = append(unscored, it)
 		}
 	}
-	slices.SortStableFunc(unscored, byUtility)
+	slices.SortStableFunc(unscored, func(a, b ranking) int {
+		if byFit := cmp.Compare(misfit(a), misfit(b)); byFit != 0 {
+			return byFit
+		}
+		return byUtility(a, b)
+	})
 	var unknown []string
 	for _, it := range unscored {
 		unknown = append(unknown, it.scored.Key)
@@ -176,7 +188,7 @@ func rankCapped(cfg modelconfig.Router, snap Snapshot, stage string, dist map[st
 			kept = []ranking{bestQuality(items)}
 		}
 	}
-	if need := max(est.InTokens, 0) + max(est.OutTokens, 0); need > 0 {
+	if need > 0 {
 		if fitted := slices.DeleteFunc(slices.Clone(kept), func(it ranking) bool { return it.window > 0 && it.window < need }); len(fitted) > 0 {
 			kept = fitted
 		}
