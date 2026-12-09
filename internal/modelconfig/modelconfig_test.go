@@ -84,6 +84,24 @@ func TestLoadFileReplacesOnlyItsKey(t *testing.T) {
 	}
 }
 
+func TestMaxTokens(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, `{"maxTokens":{"provider/a":4000}}`)
+	cfg, err := modelconfig.Load(dir, nil)
+	if err != nil || cfg.MaxTokensFor("provider/a") != 4000 {
+		t.Fatalf("file limits = %v, %v", cfg.MaxTokens, err)
+	}
+	cfg, err = modelconfig.Load(dir, json.RawMessage(`{"maxTokens":{"provider/b":8000}}`))
+	if err != nil || cfg.MaxTokensFor("provider/a") != 0 || cfg.MaxTokensFor("provider/b") != 8000 {
+		t.Fatalf("override limits = %v, %v", cfg.MaxTokens, err)
+	}
+	for _, raw := range []string{`{"maxTokens":{"a":1}}`, `{"maxTokens":{"/a":1}}`, `{"maxTokens":{"p/":1}}`, `{"maxTokens":{"p/a":0}}`, `{"maxTokens":{"p/a":-1}}`, `{"maxTokens":{},"other":1}`} {
+		if _, err := modelconfig.Load(dir, json.RawMessage(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}
+
 func TestLoadEmptyObjectAndNullsKeepEveryRoleUnset(t *testing.T) {
 	dir := t.TempDir()
 	writeFile(t, dir, `{"scouts":["zai/custom-flash"]}`)

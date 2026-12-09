@@ -26,18 +26,20 @@ var (
 )
 
 type Config struct {
-	Presets          []Preset `json:"presets,omitempty"`
-	Scouts           []string `json:"scouts"`
-	Implementers     []string `json:"implementers"`
-	Antigravity      []string `json:"antigravity"`
-	Reviewer         []string `json:"reviewer"`
-	Compaction       []string `json:"compaction"`
-	Preferences      []string `json:"preferences"`
-	ExcludeProviders []string `json:"excludeProviders,omitempty"`
-	Router           *Router  `json:"router,omitempty"`
+	MaxTokens        map[string]int `json:"maxTokens,omitempty"`
+	Presets          []Preset       `json:"presets,omitempty"`
+	Scouts           []string       `json:"scouts"`
+	Implementers     []string       `json:"implementers"`
+	Antigravity      []string       `json:"antigravity"`
+	Reviewer         []string       `json:"reviewer"`
+	Compaction       []string       `json:"compaction"`
+	Preferences      []string       `json:"preferences"`
+	ExcludeProviders []string       `json:"excludeProviders,omitempty"`
+	Router           *Router        `json:"router,omitempty"`
 }
 
 type layer struct {
+	MaxTokens        *map[string]int  `json:"maxTokens"`
 	Presets          *json.RawMessage `json:"presets"`
 	Scouts           *[]string        `json:"scouts"`
 	Implementers     *[]string        `json:"implementers"`
@@ -101,6 +103,9 @@ func (c *Config) apply(raw []byte, subject string) error {
 		}
 		return fmt.Errorf("%s: %w", subject, err)
 	}
+	if l.MaxTokens != nil {
+		c.MaxTokens = *l.MaxTokens
+	}
 	if l.Scouts != nil {
 		c.Scouts = *l.Scouts
 	}
@@ -137,7 +142,19 @@ func (c *Config) apply(raw []byte, subject string) error {
 	return nil
 }
 
+func (c Config) MaxTokensFor(model string) int {
+	return c.MaxTokens[model]
+}
+
 func (c Config) Validate() error {
+	for key, limit := range c.MaxTokens {
+		if err := checkKey(key); err != nil {
+			return fmt.Errorf("maxTokens: %q: %w", key, err)
+		}
+		if limit <= 0 {
+			return fmt.Errorf("maxTokens: %q: must be positive", key)
+		}
+	}
 	seenProviders := make(map[string]bool, len(c.ExcludeProviders))
 	for _, provider := range c.ExcludeProviders {
 		var err error

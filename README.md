@@ -78,6 +78,7 @@ presets. Without role preferences, a role uses every listed model in the harness
 | `reviewer` | Non-Antigravity reviewer and quota fallback, as `provider/id`. |
 | `compaction` | Models for a manual `/compact`. |
 | `preferences` | Order of suggested replacements for the primary model. |
+| `maxTokens` | Output token caps for Pi workers, keyed by exact `provider/id` (e.g. `{"provider/model": 8192}`). Use a positive limit accepted by the endpoint when its catalog advertises too many tokens. A workflow override replaces the whole map. |
 | `excludeProviders` | Providers never used for any role, primary suggestion or compaction (bare provider names; `antigravity` excludes agy models). The router decider is exempt. |
 | `router` | Optional model routing with a decision model. |
 | `presets` | Ordered overrides for primary model behavior (below). |
